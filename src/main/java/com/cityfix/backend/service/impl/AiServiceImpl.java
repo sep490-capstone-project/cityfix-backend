@@ -35,6 +35,7 @@ import java.util.concurrent.CompletableFuture;
 @RequiredArgsConstructor
 public class AiServiceImpl implements AiService {
 
+    public static final int MAX_MEDIA_COUNT = 7;
     public static final double SUBCATEGORY_MATCH_THRESHOLD = 70.0;
     public static final String OTHER_CATEGORY_NAME = "Khác";
     public static final String OTHER_SUBCATEGORY_NAME = "Khác";
@@ -77,10 +78,10 @@ public class AiServiceImpl implements AiService {
                 throw new AppException(ErrorCode.INVALID_REQUEST, "Ít nhất một Media URL là bắt buộc");
             }
 
-            // Giới hạn tối đa 5 hình ảnh để đảm bảo dung lượng payload và thời gian phản hồi
-            if (urls.size() > 5) {
-                log.info("Giới hạn số lượng ảnh phân tích từ {} xuống 5 ảnh đầu tiên", urls.size());
-                urls = urls.subList(0, 5);
+            // Giới hạn tối đa 7 ảnh/video (đồng bộ với giới hạn upload tối đa 7 tệp của hệ thống)
+            if (urls.size() > MAX_MEDIA_COUNT) {
+                log.info("Giới hạn số lượng tệp media phân tích từ {} xuống {} tệp đầu tiên", urls.size(), MAX_MEDIA_COUNT);
+                urls = urls.subList(0, MAX_MEDIA_COUNT);
             }
 
             // 1. Tải song song tất cả các hình ảnh / video bất đồng bộ
@@ -108,19 +109,22 @@ public class AiServiceImpl implements AiService {
                     ? otherSubCategory.getSubCategoryId().toString()
                     : OTHER_SUBCATEGORY_NAME;
 
-            // 3. Xây dựng Prompt phân tích đa ảnh, nhận diện SubCategory theo ngưỡng 70% đặc điểm và chấm điểm chuẩn hóa 4 dải
+            // 3. Xây dựng Prompt phân tích đa ảnh/video (tối đa 7 tệp), nhận diện đa SubCategory theo ngưỡng 70% và chấm điểm chuẩn hóa 4 dải
             String prompt = "Bạn là chuyên gia thẩm định hiện trường và đánh giá rủi ro cơ sở hạ tầng đô thị cho hệ thống CityFix.\n"
-                    + "Nhiệm vụ của bạn là quan sát khách quan, toàn diện (các) hình ảnh/video được cung cấp (có thể gồm ảnh cận cảnh và toàn cảnh của cùng một hiện trường) để:\n"
+                    + "Nhiệm vụ của bạn là rà soát khách quan, toàn diện TẤT CẢ các hình ảnh/video được cung cấp (có thể gồm tối đa " + MAX_MEDIA_COUNT + " tệp với nhiều góc chụp cận cảnh, toàn cảnh hoặc ghi nhận nhiều sự cố khác nhau tại cùng hiện trường) để:\n"
                     + "1. KIỂM TRA TÍNH HỢP LỆ:\n"
                     + "   - Xác định đây có phải sự cố cơ sở hạ tầng/môi trường đô thị hợp lệ không (ổ gà, sụt lún, vỡ ống nước, nắp cống hỏng/mất, ngập úng, cây ngã đổ, sự cố điện/đèn đường, rác thải ứ đọng, hư hỏng công trình công cộng...).\n"
                     + "   - Nếu KHÔNG hợp lệ (ảnh chân dung/selfie, ảnh chụp màn hình văn bản, phong cảnh bình thường không có sự cố, vật nuôi, đồ vật trong nhà...), trả về 'isValidIssue' = false, 'description' giải thích lý do từ chối bằng TIẾNG VIỆT, các trường còn lại để null.\n"
-                    + "2. NHẬN DIỆN DANH MỤC SỰ CỐ & ĐỐI CHIẾU ĐỘ TƯƠNG ĐỒNG ĐẶC ĐIỂM ('isValidIssue' = true):\n"
-                    + "   - Đối chiếu kỹ các đặc điểm thị giác thực tế trong hình ảnh/video với 'Tên' và 'Đặc điểm nhận diện' của từng SubCategory cụ thể (không tính danh mục 'Khác') trong danh mục tham chiếu bên dưới.\n"
-                    + "   - Đánh giá 'confidenceScore' (thang 0.0 - 100.0) là TỶ LỆ PHẦN TRĂM (%) ĐỘ TƯƠNG ĐỒNG giữa các đặc điểm của sự cố trong ảnh so với SubCategory cụ thể có sẵn trong Database:\n"
-                    + "       + NẾU ĐỘ TƯƠNG ĐỒNG ĐẶC ĐIỂM >= 70% ('confidenceScore' >= 70.0): Chọn mã UUID của SubCategory cụ thể phù hợp nhất từ danh mục bên dưới.\n"
-                    + "       + NẾU ĐỘ TƯƠNG ĐỒNG ĐẶC ĐIỂM < 70% ('confidenceScore' < 70.0): Tức là đây VẪN LÀ sự cố hạ tầng/môi trường đô thị hợp lệ ('isValidIssue' = true), nhưng các đặc điểm trong ảnh giống dưới 70% so với tất cả các SubCategory cụ thể hiện có trong Database (hoặc là loại sự cố đô thị mới/khác chưa được mô tả trong danh sách cụ thể), bạn BẮT BUỘC phải chọn mã UUID của SubCategory 'Khác' (ID: " + otherSubCatIdStr + ") và trả về 'confidenceScore' đúng bằng phần trăm tương đồng thực tế so với các danh mục cụ thể (nhỏ hơn 70.0, ví dụ: 35.0, 50.0, 65.0).\n"
-                    + "   - TUYỆT ĐỐI KHÔNG gán ép ảnh vào một SubCategory cụ thể khi đặc điểm thực tế trong ảnh giống dưới 70%.\n"
-                    + "   - QUY TẮC ĐA SỰ CỐ: Chỉ chọn từ 2 SubCategory cụ thể trở lên khi hiện trường thực sự có nhiều sự cố ĐỘC LẬP mà mỗi sự cố đều khớp đặc điểm >= 70% và cần quy trình xử lý khác nhau (VD: cây ngã đổ làm đứt dây điện/gãy đèn đường). KHÔNG gán dư các hệ quả phụ nhỏ nhặt (VD: ổ gà nhỏ có đọng ít nước mưa thì CHỈ chọn danh mục ổ gà/hư hỏng mặt đường, KHÔNG chọn thêm 'Ngập úng' trừ khi mặt đường xung quanh bị ngập). Nếu đã chuyển sang SubCategory 'Khác' thì chỉ trả về duy nhất UUID của 'Khác'.\n"
+                    + "2. NHẬN DIỆN ĐA DANH MỤC SỰ CỐ & ĐỐI CHIẾU ĐỘ TƯƠNG ĐỒNG ĐẶC ĐIỂM ('isValidIssue' = true):\n"
+                    + "   - Rà soát toàn bộ các ảnh/video được gửi lên để phát hiện và tách biệt TẤT CẢ các sự cố hạ tầng/môi trường đô thị đang xuất hiện rõ ràng trên hiện trường.\n"
+                    + "   - Với MỖI sự cố quan sát được, đối chiếu các đặc điểm thị giác thực tế với 'Tên' và 'Đặc điểm nhận diện' của từng SubCategory cụ thể (không tính danh mục 'Khác') trong danh mục tham chiếu bên dưới để ước lượng tỷ lệ phần trăm (%) độ tương đồng (0.0 - 100.0):\n"
+                    + "       + NẾU CÓ ÍT NHẤT 1 SỰ CỐ KHỚP ĐẶC ĐIỂM >= 70%: Chọn TẤT CẢ các mã UUID của những SubCategory cụ thể đạt độ tương đồng >= 70% đang xuất hiện rõ ràng trong (các) ảnh/video (có thể 1 hoặc nhiều mã UUID, không trùng lặp). Trả về 'confidenceScore' >= 70.0 phản ánh mức độ tương đồng đại diện/trung bình của các SubCategory cụ thể đã chọn (tuyệt đối không để chi tiết phụ kém rõ kéo điểm chung xuống dưới 70.0 khi đã có sự cố khớp rõ >= 70%).\n"
+                    + "       + NẾU KHÔNG CÓ SỰ CỐ NÀO KHỚP ĐẶC ĐIỂM >= 70% (tất cả đều < 70%): Tức là đây VẪN LÀ sự cố hạ tầng/môi trường đô thị hợp lệ ('isValidIssue' = true), nhưng các đặc điểm trong ảnh/video giống dưới 70% so với tất cả các SubCategory cụ thể hiện có trong Database (hoặc là loại sự cố đô thị mới/khác chưa được mô tả trong danh sách cụ thể), bạn BẮT BUỘC phải chọn duy nhất mã UUID của SubCategory 'Khác' (ID: " + otherSubCatIdStr + ") và trả về 'confidenceScore' đúng bằng phần trăm tương đồng thực tế cao nhất so với các danh mục cụ thể (nhỏ hơn 70.0, ví dụ: 35.0, 50.0, 65.0).\n"
+                    + "   - TUYỆT ĐỐI KHÔNG gán ép sự cố vào một SubCategory cụ thể khi đặc điểm thực tế giống dưới 70%.\n"
+                    + "   - QUY TẮC ĐA SỰ CỐ (QUAN TRỌNG):\n"
+                    + "       + Khi hiện trường (trong cùng 1 ảnh/video hoặc trải đều trên nhiều ảnh/video) có từ 2 sự cố rõ ràng trở lên — dù thuộc cùng một nhóm hay khác nhóm (VD: ổ gà/sụt lún mặt đường + rác thải ứ đọng; ngập úng diện rộng + nắp cống hư hỏng; cây ngã đổ + gãy trụ đèn/đứt dây điện; vỡ ống nước + sụt lún mặt đường) — PHẢI liệt kê ĐẦY ĐỦ mã UUID của tất cả các SubCategory cụ thể đạt ngưỡng >= 70%, KHÔNG bỏ sót sự cố thứ 2 trở đi.\n"
+                    + "       + Chỉ KHÔNG gán dư các hệ quả phụ quá nhỏ nhặt hoặc trùng nghĩa (VD: ổ gà nhỏ có đọng ít nước mưa thì CHỈ chọn danh mục ổ gà/hư hỏng mặt đường, KHÔNG chọn thêm 'Ngập úng' trừ khi mặt đường xung quanh bị ngập).\n"
+                    + "       + KHÔNG trộn UUID của 'Khác' chung với các SubCategory cụ thể; chỉ trả về duy nhất UUID của 'Khác' khi không có SubCategory cụ thể nào đạt >= 70%.\n"
                     + "3. NGUYÊN TẮC CHẤM ĐIỂM CHUẨN HÓA (THANG 1.0 - 10.0, CHỐNG THỔI PHỒNG ĐIỂM):\n"
                     + "   Hệ thống phân loại mức ưu tiên cuối cùng theo ngưỡng nghiêm ngặt: Dưới 6.0 = LOW (Thấp), từ 6.0 đến dưới 8.5 = MEDIUM (Trung bình), từ 8.5 trở lên = HIGH (Cao/Khẩn cấp).\n"
                     + "   Vì vậy bạn PHẢI chấm điểm bám sát bằng chứng thị giác thực tế theo 4 dải chuẩn sau, TUYỆT ĐỐI không chấm vọt lên 8-10 cho sự cố thông thường:\n"
@@ -148,14 +152,14 @@ public class AiServiceImpl implements AiService {
                     + "4. ĐỊNH DẠNG JSON ĐẦU RA:\n"
                     + "   Trả về DUY NHẤT một đối tượng JSON hợp lệ (không bọc trong markdown ```json) gồm các trường:\n"
                     + "   - 'isValidIssue': boolean (true/false).\n"
-                    + "   - 'subCategoryIds': Mảng các mã UUID chuẩn 36 ký tự từ danh mục tham chiếu (ít nhất 1 mã khi isValidIssue = true; nếu độ tương đồng đặc điểm < 70% thì trả về UUID của SubCategory 'Khác': " + otherSubCatIdStr + ").\n"
+                    + "   - 'subCategoryIds': Mảng các mã UUID chuẩn 36 ký tự từ danh mục tham chiếu (ít nhất 1 mã khi isValidIssue = true; trả về NHIỀU mã UUID nếu phát hiện nhiều sự cố rõ ràng cùng đạt độ tương đồng >= 70%; nếu không có SubCategory cụ thể nào đạt >= 70% thì chỉ trả về duy nhất UUID của SubCategory 'Khác': " + otherSubCatIdStr + ").\n"
                     + "   - 'severityScore': Số thực [1.0 - 10.0] (cho phép 1 chữ số thập phân, VD: 4.5, 6.5, 8.5).\n"
                     + "   - 'impact': Số thực [1.0 - 10.0].\n"
                     + "   - 'urgency': Số thực [1.0 - 10.0].\n"
                     + "   - 'context': Số thực [1.0 - 10.0].\n"
-                    + "   - 'confidenceScore': Số thực từ 0.0 đến 100.0 thể hiện phần trăm (%) độ tương đồng giữa các đặc điểm trong ảnh và SubCategory cụ thể có sẵn trong Database (nếu < 70.0 thì 'subCategoryIds' bắt buộc chỉ chứa UUID của SubCategory 'Khác').\n"
+                    + "   - 'confidenceScore': Số thực từ 0.0 đến 100.0 thể hiện phần trăm (%) độ tương đồng của (các) SubCategory cụ thể đã chọn (>= 70.0 nếu đã chọn ít nhất 1 SubCategory cụ thể; chỉ < 70.0 khi không khớp SubCategory cụ thể nào và 'subCategoryIds' chỉ chứa UUID của SubCategory 'Khác').\n"
                     + "   - 'description': Mô tả khách quan, chi tiết hiện trạng sự cố bằng TIẾNG VIỆT.\n"
-                    + "   - 'priorityReasoning': Giải thích ngắn gọn bằng TIẾNG VIỆT căn cứ thị giác cụ thể cho từng điểm S, I, U, C và lý do xếp mức độ rủi ro.\n"
+                    + "   - 'priorityReasoning': Giải thích ngắn gọn, tự nhiên bằng TIẾNG VIỆT, ghi thẳng các lý do và căn cứ thị giác thực tế (mức độ hư hại, phạm vi ảnh hưởng giao thông/cộng đồng, nguy cơ gây tai nạn, bối cảnh xung quanh) dẫn tới mức độ ưu tiên. TUYỆT ĐỐI KHÔNG ghi ký hiệu hay tên biến điểm số (như S, I, U, C, severityScore, impact, urgency, context) và KHÔNG ghi điểm số dạng 'S=9', 'I=8', '8.5/10' hay 'điểm 9' trong trường này.\n"
                     + "Danh mục SubCategory tham chiếu:\n" + categoriesStr;
 
             // 4. Chuẩn bị payload gửi Gemini (bao gồm nhiều visual parts + 1 text part)
@@ -502,10 +506,14 @@ public class AiServiceImpl implements AiService {
 
                 String mimeType = connection.getContentType();
                 if (mimeType == null || !mimeType.contains("/")) {
-                    String lower = mediaUrl.toLowerCase();
-                    if (lower.endsWith(".png")) mimeType = "image/png";
-                    else if (lower.endsWith(".webp")) mimeType = "image/webp";
-                    else if (lower.endsWith(".mp4")) mimeType = "video/mp4";
+                    String pathOnly = mediaUrl.split("[?#]", 2)[0].toLowerCase(Locale.ROOT);
+                    if (pathOnly.endsWith(".png")) mimeType = "image/png";
+                    else if (pathOnly.endsWith(".webp")) mimeType = "image/webp";
+                    else if (pathOnly.endsWith(".mp4")) mimeType = "video/mp4";
+                    else if (pathOnly.endsWith(".mov")) mimeType = "video/quicktime";
+                    else if (pathOnly.endsWith(".webm")) mimeType = "video/webm";
+                    else if (pathOnly.endsWith(".3gp")) mimeType = "video/3gpp";
+                    else if (pathOnly.endsWith(".avi")) mimeType = "video/x-msvideo";
                     else mimeType = "image/jpeg";
                 } else if (mimeType.contains(";")) {
                     mimeType = mimeType.split(";")[0].trim();
