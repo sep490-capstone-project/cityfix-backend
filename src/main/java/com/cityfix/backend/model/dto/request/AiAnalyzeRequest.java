@@ -27,7 +27,7 @@ public class AiAnalyzeRequest {
     @JsonFormat(with = JsonFormat.Feature.ACCEPT_SINGLE_VALUE_AS_ARRAY)
     @JsonAlias("mediaUrl")
     @Schema(
-            description = "Danh sách URL ảnh/video để AI phân tích (cho phép gửi 1 link dạng chuỗi hoặc mảng nhiều link)",
+            description = "Danh sách URL ảnh/video để AI phân tích (cho phép gửi 1 link dạng chuỗi hoặc mảng tối đa 7 link)",
             example = "[\"https://res.cloudinary.com/demo/image/upload/sample.jpg\"]"
     )
     @NotEmpty(message = "Danh sách Media URL không được để trống")

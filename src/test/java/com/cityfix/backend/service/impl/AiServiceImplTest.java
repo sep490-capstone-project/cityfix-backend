@@ -45,8 +45,10 @@ class AiServiceImplTest {
     private AiServiceImpl aiService;
 
     private Category catGiaoThong;
+    private Category catMoiTruong;
     private Category catKhac;
     private SubCategory subSutLun;
+    private SubCategory subRacThai;
     private SubCategory subKhac;
 
     @BeforeEach
@@ -68,6 +70,13 @@ class AiServiceImplTest {
                 .isActive(true)
                 .build();
 
+        catMoiTruong = Category.builder()
+                .categoryId(UUID.randomUUID())
+                .name("Vệ sinh môi trường")
+                .description("Sự cố rác thải, ô nhiễm đô thị")
+                .isActive(true)
+                .build();
+
         catKhac = Category.builder()
                 .categoryId(UUID.randomUUID())
                 .name("Khác")
@@ -82,6 +91,16 @@ class AiServiceImplTest {
                 .description("Mặt đường nhựa bị bong tróc, sụt lún, xuất hiện hố ổ gà gây nguy hiểm")
                 .priority(Priority.HIGH)
                 .sla(24)
+                .isActive(true)
+                .build();
+
+        subRacThai = SubCategory.builder()
+                .subCategoryId(UUID.randomUUID())
+                .category(catMoiTruong)
+                .name("Điểm tập kết rác tự phát")
+                .description("Rác thải sinh hoạt hoặc phế thải ứ đọng thành đống lớn trên vỉa hè, lòng đường")
+                .priority(Priority.LOW)
+                .sla(48)
                 .isActive(true)
                 .build();
 
@@ -336,5 +355,205 @@ class AiServiceImplTest {
                 .isInstanceOf(com.cityfix.backend.exception.AppException.class)
                 .extracting("errorCode")
                 .isEqualTo(com.cityfix.backend.exception.ErrorCode.INVALID_REQUEST);
+    }
+
+    @Test
+    @DisplayName("Khi ảnh có nhiều sự cố cụ thể đều >= 70%, trả về đầy đủ tất cả SubCategory, tính BaseScore cao nhất và prompt cấm ghi S/I/U/C trong priorityReasoning")
+    void analyze_whenMultipleSpecificSubCategoriesAbove70Percent_returnsAllMatchedSubCategoriesAndMaxBaseScore() {
+        when(categoryRepository.findAllByIsDeletedFalse()).thenReturn(List.of(catGiaoThong, catMoiTruong, catKhac));
+        when(subCategoryRepository.findByIsActiveTrueAndIsDeletedFalse()).thenReturn(List.of(subSutLun, subRacThai, subKhac));
+        when(subCategoryRepository.findById(subSutLun.getSubCategoryId())).thenReturn(Optional.of(subSutLun));
+        when(subCategoryRepository.findById(subRacThai.getSubCategoryId())).thenReturn(Optional.of(subRacThai));
+
+        String geminiJson = String.format("""
+                {
+                  "candidates": [
+                    {
+                      "content": {
+                        "parts": [
+                          {
+                            "text": "{\\"isValidIssue\\": true, \\"subCategoryIds\\": [\\"%s\\", \\"%s\\"], \\"severityScore\\": 7.0, \\"impact\\": 6.5, \\"urgency\\": 6.5, \\"context\\": 5.5, \\"confidenceScore\\": 88.0, \\"description\\": \\"Mặt đường bị sụt lún tạo ổ gà rộng và có đống rác thải lớn ứ đọng sát lề đường\\", \\"priorityReasoning\\": \\"Ổ gà sâu chiếm phần làn xe chạy kèm rác thải ứ đọng cản trở lưu thông và tiềm ẩn nguy cơ trượt ngã cho xe máy.\\"}"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """, subSutLun.getSubCategoryId(), subRacThai.getSubCategoryId());
+
+        when(restTemplate.postForEntity(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(geminiJson, HttpStatus.OK));
+
+        AiAnalyzeRequest request = new AiAnalyzeRequest();
+        request.setMediaUrls(List.of("https://example.com/multi-1.jpg", "https://example.com/multi-2.jpg"));
+
+        AiAnalyzeResponse response = aiService.analyze(request);
+
+        assertThat(response.getIsValidIssue()).isTrue();
+        assertThat(response.getSubCategoryIds())
+                .containsExactly(subSutLun.getSubCategoryId(), subRacThai.getSubCategoryId());
+        assertThat(response.getSubCategoryNames())
+                .containsExactly("Sụt lún mặt đường / Ổ gà", "Điểm tập kết rác tự phát");
+        assertThat(response.getBaseScore()).isEqualTo(
+                com.cityfix.backend.util.AiPriorityCalculator.convertMaxBaseScore(List.of(Priority.HIGH, Priority.LOW)));
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<HttpEntity<Map<String, Object>>> entityCaptor = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate).postForEntity(anyString(), entityCaptor.capture(), eq(String.class));
+        String requestPayloadStr = entityCaptor.getValue().getBody().toString();
+        assertThat(requestPayloadStr).contains("Chọn TẤT CẢ các mã UUID");
+        assertThat(requestPayloadStr).contains("trả về NHIỀU mã UUID");
+        assertThat(requestPayloadStr).contains("TUYỆT ĐỐI KHÔNG ghi ký hiệu hay tên biến điểm số");
+        assertThat(requestPayloadStr).contains("tối đa 7 tệp");
+    }
+
+    @Test
+    @DisplayName("Khi Gemini trả về nhiều SubCategory cụ thể lẫn 'Khác' với confidence >= 70%, chỉ giữ lại các SubCategory cụ thể")
+    void analyze_whenSpecificSubCategoriesMixedWithOtherAbove70Percent_keepsOnlySpecificSubCategories() {
+        when(categoryRepository.findAllByIsDeletedFalse()).thenReturn(List.of(catGiaoThong, catMoiTruong, catKhac));
+        when(subCategoryRepository.findByIsActiveTrueAndIsDeletedFalse()).thenReturn(List.of(subSutLun, subRacThai, subKhac));
+        when(subCategoryRepository.findById(subSutLun.getSubCategoryId())).thenReturn(Optional.of(subSutLun));
+        when(subCategoryRepository.findById(subRacThai.getSubCategoryId())).thenReturn(Optional.of(subRacThai));
+        when(subCategoryRepository.findById(subKhac.getSubCategoryId())).thenReturn(Optional.of(subKhac));
+
+        String geminiJson = String.format("""
+                {
+                  "candidates": [
+                    {
+                      "content": {
+                        "parts": [
+                          {
+                            "text": "{\\"isValidIssue\\": true, \\"subCategoryIds\\": [\\"%s\\", \\"%s\\", \\"%s\\"], \\"severityScore\\": 6.5, \\"impact\\": 6.0, \\"urgency\\": 6.0, \\"context\\": 5.0, \\"confidenceScore\\": 85.0, \\"description\\": \\"Mặt đường sụt lún kèm rác thải tự phát\\", \\"priorityReasoning\\": \\"Mặt đường hư hại ảnh hưởng giao thông kèm rác tồn đọng gây mất vệ sinh.\\"}"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """, subSutLun.getSubCategoryId(), subRacThai.getSubCategoryId(), subKhac.getSubCategoryId());
+
+        when(restTemplate.postForEntity(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(geminiJson, HttpStatus.OK));
+
+        AiAnalyzeRequest request = new AiAnalyzeRequest();
+        request.setMediaUrls(List.of("https://example.com/mixed.jpg"));
+
+        AiAnalyzeResponse response = aiService.analyze(request);
+
+        assertThat(response.getIsValidIssue()).isTrue();
+        assertThat(response.getSubCategoryIds())
+                .containsExactly(subSutLun.getSubCategoryId(), subRacThai.getSubCategoryId());
+        assertThat(response.getSubCategoryNames())
+                .containsExactly("Sụt lún mặt đường / Ổ gà", "Điểm tập kết rác tự phát");
+    }
+
+    @Test
+    @DisplayName("Khi gửi đúng 7 URL ảnh/video, gửi đủ cả 7 inlineData parts cùng 1 text part sang Gemini")
+    void analyze_whenSevenMediaUrlsProvided_sendsAllSevenMediaPartsToGemini() {
+        when(categoryRepository.findAllByIsDeletedFalse()).thenReturn(List.of(catGiaoThong, catKhac));
+        when(subCategoryRepository.findByIsActiveTrueAndIsDeletedFalse()).thenReturn(List.of(subSutLun, subKhac));
+        when(subCategoryRepository.findById(subSutLun.getSubCategoryId())).thenReturn(Optional.of(subSutLun));
+
+        String geminiJson = String.format("""
+                {
+                  "candidates": [
+                    {
+                      "content": {
+                        "parts": [
+                          {
+                            "text": "{\\"isValidIssue\\": true, \\"subCategoryIds\\": [\\"%s\\"], \\"severityScore\\": 6.0, \\"impact\\": 5.5, \\"urgency\\": 6.0, \\"context\\": 5.0, \\"confidenceScore\\": 90.0, \\"description\\": \\"Ổ gà trên đường\\", \\"priorityReasoning\\": \\"Mặt đường bong tróc tạo hố sâu gây cản trở xe lưu thông.\\"}"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """, subSutLun.getSubCategoryId());
+
+        when(restTemplate.postForEntity(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(geminiJson, HttpStatus.OK));
+
+        AiAnalyzeRequest request = new AiAnalyzeRequest();
+        request.setMediaUrls(List.of(
+                "https://example.com/1.jpg",
+                "https://example.com/2.jpg",
+                "https://example.com/3.jpg",
+                "https://example.com/4.jpg",
+                "https://example.com/5.jpg",
+                "https://example.com/6.jpg",
+                "https://example.com/7.mp4"
+        ));
+
+        AiAnalyzeResponse response = aiService.analyze(request);
+
+        assertThat(response.getIsValidIssue()).isTrue();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<HttpEntity<Map<String, Object>>> entityCaptor = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate).postForEntity(anyString(), entityCaptor.capture(), eq(String.class));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> contents = (List<Map<String, Object>>) entityCaptor.getValue().getBody().get("contents");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> parts = (List<Map<String, Object>>) contents.get(0).get("parts");
+
+        assertThat(parts).hasSize(8); // 7 inlineData parts + 1 text prompt part
+        long mediaPartsCount = parts.stream().filter(p -> p.containsKey("inlineData")).count();
+        assertThat(mediaPartsCount).isEqualTo(7);
+    }
+
+    @Test
+    @DisplayName("Khi gửi nhiều hơn 7 URL (9 URL), tự động giới hạn gửi tối đa 7 inlineData parts sang Gemini")
+    void analyze_whenMoreThanSevenMediaUrlsProvided_capsAtSevenMediaParts() {
+        when(categoryRepository.findAllByIsDeletedFalse()).thenReturn(List.of(catGiaoThong, catKhac));
+        when(subCategoryRepository.findByIsActiveTrueAndIsDeletedFalse()).thenReturn(List.of(subSutLun, subKhac));
+        when(subCategoryRepository.findById(subSutLun.getSubCategoryId())).thenReturn(Optional.of(subSutLun));
+
+        String geminiJson = String.format("""
+                {
+                  "candidates": [
+                    {
+                      "content": {
+                        "parts": [
+                          {
+                            "text": "{\\"isValidIssue\\": true, \\"subCategoryIds\\": [\\"%s\\"], \\"severityScore\\": 6.0, \\"impact\\": 5.5, \\"urgency\\": 6.0, \\"context\\": 5.0, \\"confidenceScore\\": 90.0, \\"description\\": \\"Ổ gà trên đường\\", \\"priorityReasoning\\": \\"Mặt đường hư hại ảnh hưởng đến phương tiện qua lại.\\"}"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """, subSutLun.getSubCategoryId());
+
+        when(restTemplate.postForEntity(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(geminiJson, HttpStatus.OK));
+
+        AiAnalyzeRequest request = new AiAnalyzeRequest();
+        request.setMediaUrls(List.of(
+                "https://example.com/1.jpg",
+                "https://example.com/2.jpg",
+                "https://example.com/3.jpg",
+                "https://example.com/4.jpg",
+                "https://example.com/5.jpg",
+                "https://example.com/6.jpg",
+                "https://example.com/7.jpg",
+                "https://example.com/8.jpg",
+                "https://example.com/9.jpg"
+        ));
+
+        AiAnalyzeResponse response = aiService.analyze(request);
+
+        assertThat(response.getIsValidIssue()).isTrue();
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<HttpEntity<Map<String, Object>>> entityCaptor = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate).postForEntity(anyString(), entityCaptor.capture(), eq(String.class));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> contents = (List<Map<String, Object>>) entityCaptor.getValue().getBody().get("contents");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> parts = (List<Map<String, Object>>) contents.get(0).get("parts");
+
+        assertThat(parts).hasSize(8); // capped at 7 inlineData parts + 1 text prompt part
+        long mediaPartsCount = parts.stream().filter(p -> p.containsKey("inlineData")).count();
+        assertThat(mediaPartsCount).isEqualTo(7);
     }
 }
