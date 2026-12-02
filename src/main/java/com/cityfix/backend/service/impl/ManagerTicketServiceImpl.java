@@ -1388,8 +1388,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 }
             }
         } else if (targetStatus == AssignmentStatus.IN_PROGRESS) {
+            boolean isReopen = currentStatus == AssignmentStatus.RESOLVED || currentStatus == AssignmentStatus.COMPLETED;
             step.setStatus(AssignmentStatus.IN_PROGRESS);
-            if (step.getStartedAt() == null) {
+            if (isReopen || step.getStartedAt() == null) {
                 step.setStartedAt(now);
             }
             step.setCompletedAt(null);
@@ -1429,8 +1430,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 }
             }
 
-            if ((currentStatus == AssignmentStatus.RESOLVED || currentStatus == AssignmentStatus.COMPLETED)
-                    && ticketWorkflowEngine != null) {
+            if (isReopen && ticketWorkflowEngine != null) {
                 ticketWorkflowEngine.handleStepReopen(stepId, currentUser, normalizedNote);
                 step = ticketStepRepository.findById(stepId).orElse(step);
             }

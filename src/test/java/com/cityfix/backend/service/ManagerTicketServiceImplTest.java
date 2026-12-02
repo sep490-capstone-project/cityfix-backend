@@ -923,10 +923,12 @@ class ManagerTicketServiceImplTest {
         ticket.setStatus(TicketStatus.RESOLVED);
 
         UUID stepId = UUID.randomUUID();
+        LocalDateTime oldStartedAt = LocalDateTime.now().minusHours(5);
         TicketStep step = TicketStep.builder()
                 .id(stepId)
                 .ticket(ticket)
                 .status(com.cityfix.backend.model.enums.AssignmentStatus.RESOLVED)
+                .startedAt(oldStartedAt)
                 .completedAt(LocalDateTime.now())
                 .build();
 
@@ -952,6 +954,7 @@ class ManagerTicketServiceImplTest {
 
         assertThat(response.getStatus()).isEqualTo(com.cityfix.backend.model.enums.AssignmentStatus.IN_PROGRESS);
         assertThat(step.getStatus()).isEqualTo(com.cityfix.backend.model.enums.AssignmentStatus.IN_PROGRESS);
+        assertThat(step.getStartedAt()).isAfter(oldStartedAt);
         assertThat(step.getCompletedAt()).isNull();
         assertThat(step.getNotes()).isEqualTo("Bằng chứng chưa rõ nét, yêu cầu làm lại");
         assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
@@ -1061,10 +1064,12 @@ class ManagerTicketServiceImplTest {
         ticket.setStatus(TicketStatus.COMPLETED);
 
         UUID stepId = UUID.randomUUID();
+        LocalDateTime oldStartedAt = LocalDateTime.now().minusHours(6);
         TicketStep step = TicketStep.builder()
                 .id(stepId)
                 .ticket(ticket)
                 .status(com.cityfix.backend.model.enums.AssignmentStatus.COMPLETED)
+                .startedAt(oldStartedAt)
                 .completedAt(LocalDateTime.now())
                 .build();
 
@@ -1090,6 +1095,7 @@ class ManagerTicketServiceImplTest {
 
         assertThat(response.getStatus()).isEqualTo(com.cityfix.backend.model.enums.AssignmentStatus.IN_PROGRESS);
         assertThat(step.getStatus()).isEqualTo(com.cityfix.backend.model.enums.AssignmentStatus.IN_PROGRESS);
+        assertThat(step.getStartedAt()).isAfter(oldStartedAt);
         assertThat(step.getCompletedAt()).isNull();
         assertThat(step.getNotes()).isEqualTo("Sự cố tái phát, cần xử lý lại");
         assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
