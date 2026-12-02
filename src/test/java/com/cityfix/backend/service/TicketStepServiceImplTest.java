@@ -356,6 +356,26 @@ class TicketStepServiceImplTest {
     }
 
     @Test
+    @DisplayName("getTicketStepsByTicketId_sortsByStepNumberAscending")
+    void getTicketStepsByTicketId_sortsByStepNumberAscending() {
+        UUID ticketId = UUID.randomUUID();
+        TicketStep step2 = TicketStep.builder().id(UUID.randomUUID()).stepNumber(2).build();
+        TicketStep step1 = TicketStep.builder().id(UUID.randomUUID()).stepNumber(1).build();
+        TicketStepResponse res1 = TicketStepResponse.builder().id(step1.getId()).stepNumber(1).build();
+        TicketStepResponse res2 = TicketStepResponse.builder().id(step2.getId()).stepNumber(2).build();
+
+        when(ticketRepository.existsById(ticketId)).thenReturn(true);
+        when(ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(ticketId)).thenReturn(List.of(step2, step1));
+        when(ticketStepMapper.toTicketStepResponseList(List.of(step1, step2))).thenReturn(List.of(res1, res2));
+
+        List<TicketStepResponse> result = ticketStepService.getTicketStepsByTicketId(ticketId);
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).getStepNumber()).isEqualTo(1);
+        assertThat(result.get(1).getStepNumber()).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("getTicketStepsByTicketId_zeroSteps_returnsEmptyList")
     void getTicketStepsByTicketId_zeroSteps_returnsEmptyList() {
         UUID ticketId = UUID.randomUUID();

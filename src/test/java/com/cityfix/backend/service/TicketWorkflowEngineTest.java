@@ -2,8 +2,10 @@ package com.cityfix.backend.service;
 
 import com.cityfix.backend.mapper.TicketHistoryMapper;
 import com.cityfix.backend.model.entity.*;
+import com.cityfix.backend.model.enums.ActionType;
 import com.cityfix.backend.model.enums.AssignmentStatus;
 import com.cityfix.backend.model.enums.TicketStatus;
+import com.cityfix.backend.repository.ResolutionEvidenceRepository;
 import com.cityfix.backend.repository.TicketHistoryRepository;
 import com.cityfix.backend.repository.TicketRepository;
 import com.cityfix.backend.repository.TicketStepRepository;
@@ -36,6 +38,8 @@ class TicketWorkflowEngineTest {
     private TicketStepRepository ticketStepRepository;
     @Mock
     private TicketHistoryRepository ticketHistoryRepository;
+    @Mock
+    private ResolutionEvidenceRepository resolutionEvidenceRepository;
     @Mock
     private TicketHistoryMapper ticketHistoryMapper;
     @Mock
@@ -299,5 +303,270 @@ class TicketWorkflowEngineTest {
         order.verify(ticketRepository).lockTicketRowById(mockTicket.getTicketId());
         order.verify(ticketRepository).findById(mockTicket.getTicketId());
         order.verify(mockEntityManager).refresh(mockTicket);
+    }
+
+    @Test
+    @DisplayName("handleStepReopen_directDependent_revertsToAssignedClearsEvidenceAndPreservesNotes")
+    void handleStepReopen_directDependent_revertsToAssignedClearsEvidenceAndPreservesNotes() {
+        User manager = User.builder().userId(UUID.randomUUID()).fullName("Manager A").build();
+        User staff2 = User.builder().userId(UUID.randomUUID()).fullName("Staff B").build();
+
+        ResolutionEvidence ev1 = ResolutionEvidence.builder()
+                .evidenceId(UUID.randomUUID())
+                .ticketStep(mockStep1)
+                .imageUrl("https://cdn.example/step1.jpg")
+                .resolutionNote("Staff 1 old note")
+                .build();
+        ResolutionEvidence ev2 = ResolutionEvidence.builder()
+                .evidenceId(UUID.randomUUID())
+                .ticketStep(mockStep2)
+                .imageUrl("https://cdn.example/step2.jpg")
+                .resolutionNote("Staff 2 old note")
+                .build();
+
+        mockStep1.setStatus(AssignmentStatus.IN_PROGRESS);
+        mockStep1.setEvidences(new ArrayList<>(List.of(ev1)));
+
+        LocalDateTime originalDeadline = LocalDateTime.now().plusHours(8);
+        mockStep2.setAssignee(staff2);
+        mockStep2.setStatus(AssignmentStatus.RESOLVED);
+        mockStep2.setStartedAt(LocalDateTime.now().minusHours(2));
+        mockStep2.setCompletedAt(LocalDateTime.now().minusHours(1));
+        mockStep2.setDeadline(originalDeadline);
+        mockStep2.setNotes("Hướng dẫn ban đầu từ Manager cho bước 2");
+        mockStep2.setEvidences(new ArrayList<>(List.of(ev2)));
+
+        when(ticketStepRepository.findById(mockStep1.getId())).thenReturn(Optional.of(mockStep1));
+        when(ticketRepository.lockTicketRowById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket.getTicketId()));
+        when(ticketRepository.findById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket));
+        when(ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(mockTicket.getTicketId()))
+                .thenReturn(List.of(mockStep1, mockStep2));
+        when(resolutionEvidenceRepository.findByTicketStep_IdIn(anyCollection()))
+                .thenReturn(List.of(ev1, ev2));
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new TicketHistory());
+
+        workflowEngine.handleStepReopen(mockStep1.getId(), manager, "Bước 1 làm chưa đạt yêu cầu");
+
+        assertThat(mockStep2.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+        assertThat(mockStep2.getStartedAt()).isNull();
+        assertThat(mockStep2.getCompletedAt()).isNull();
+        assertThat(mockStep2.getDeadline()).isEqualTo(originalDeadline);
+        assertThat(mockStep2.getNotes()).isEqualTo("Hướng dẫn ban đầu từ Manager cho bước 2");
+        assertThat(mockStep1.getEvidences()).isEmpty();
+        assertThat(mockStep2.getEvidences()).isEmpty();
+
+        verify(resolutionEvidenceRepository).findByTicketStep_IdIn(Set.of(mockStep1.getId(), mockStep2.getId()));
+        verify(resolutionEvidenceRepository).deleteAll(List.of(ev1, ev2));
+        verify(ticketStepRepository).save(mockStep2);
+        verify(ticketHistoryMapper).toTicketHistory(
+                eq(mockTicket), eq(manager), eq(ActionType.ASSIGNED),
+                eq(TicketStatus.IN_PROGRESS), eq(TicketStatus.IN_PROGRESS),
+                contains("Bước 1 làm chưa đạt yêu cầu")
+        );
+        verify(ticketHistoryRepository).save(any(TicketHistory.class));
+        verify(notificationService).createAndSendNotification(
+                eq(mockTicket), eq(List.of(staff2)), anyString(), contains("Bước 1: Khảo sát")
+        );
+    }
+
+    @Test
+    @DisplayName("handleStepReopen_transitiveChain_revertsAllDownstreamSteps")
+    void handleStepReopen_transitiveChain_revertsAllDownstreamSteps() {
+        User manager = User.builder().userId(UUID.randomUUID()).fullName("Manager A").build();
+        Step mockStep3Def = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 3: Nghiệm thu").duration(2).build();
+        TicketStep mockStep3 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(mockTicket)
+                .step(mockStep3Def)
+                .status(AssignmentStatus.COMPLETED)
+                .startedAt(LocalDateTime.now().minusHours(2))
+                .completedAt(LocalDateTime.now().minusHours(1))
+                .dependsOn(new HashSet<>(List.of(mockStep2)))
+                .build();
+
+        mockStep1.setStatus(AssignmentStatus.IN_PROGRESS);
+        mockStep2.setStatus(AssignmentStatus.RESOLVED);
+        mockStep2.setStartedAt(LocalDateTime.now().minusHours(4));
+        mockStep2.setCompletedAt(LocalDateTime.now().minusHours(3));
+
+        when(ticketStepRepository.findById(mockStep1.getId())).thenReturn(Optional.of(mockStep1));
+        when(ticketRepository.lockTicketRowById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket.getTicketId()));
+        when(ticketRepository.findById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket));
+        when(ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(mockTicket.getTicketId()))
+                .thenReturn(List.of(mockStep1, mockStep2, mockStep3));
+        when(resolutionEvidenceRepository.findByTicketStep_IdIn(anyCollection())).thenReturn(Collections.emptyList());
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new TicketHistory());
+
+        workflowEngine.handleStepReopen(mockStep1.getId(), manager, "Làm lại từ bước 1");
+
+        assertThat(mockStep2.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+        assertThat(mockStep2.getStartedAt()).isNull();
+        assertThat(mockStep2.getCompletedAt()).isNull();
+        assertThat(mockStep3.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+        assertThat(mockStep3.getStartedAt()).isNull();
+        assertThat(mockStep3.getCompletedAt()).isNull();
+        verify(ticketStepRepository, times(1)).save(mockStep2);
+        verify(ticketStepRepository, times(1)).save(mockStep3);
+    }
+
+    @Test
+    @DisplayName("handleStepReopen_diamondDag_revertsEachDownstreamStepOnce")
+    void handleStepReopen_diamondDag_revertsEachDownstreamStepOnce() {
+        User manager = User.builder().userId(UUID.randomUUID()).fullName("Manager A").build();
+        Step step3Def = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 3").duration(2).build();
+        Step step4Def = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 4").duration(2).build();
+
+        TicketStep mockStep3 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(mockTicket)
+                .step(step3Def)
+                .status(AssignmentStatus.RESOLVED)
+                .dependsOn(new HashSet<>(List.of(mockStep1)))
+                .build();
+        TicketStep mockStep4 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(mockTicket)
+                .step(step4Def)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .dependsOn(new HashSet<>(List.of(mockStep2, mockStep3)))
+                .build();
+
+        mockStep1.setStatus(AssignmentStatus.IN_PROGRESS);
+        mockStep2.setStatus(AssignmentStatus.RESOLVED);
+
+        when(ticketStepRepository.findById(mockStep1.getId())).thenReturn(Optional.of(mockStep1));
+        when(ticketRepository.lockTicketRowById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket.getTicketId()));
+        when(ticketRepository.findById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket));
+        when(ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(mockTicket.getTicketId()))
+                .thenReturn(List.of(mockStep1, mockStep2, mockStep3, mockStep4));
+        when(resolutionEvidenceRepository.findByTicketStep_IdIn(anyCollection())).thenReturn(Collections.emptyList());
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new TicketHistory());
+
+        workflowEngine.handleStepReopen(mockStep1.getId(), manager, "Làm lại");
+
+        assertThat(mockStep2.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+        assertThat(mockStep3.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+        assertThat(mockStep4.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+        verify(ticketStepRepository, times(1)).save(mockStep2);
+        verify(ticketStepRepository, times(1)).save(mockStep3);
+        verify(ticketStepRepository, times(1)).save(mockStep4);
+    }
+
+    @Test
+    @DisplayName("handleStepReopen_fanIn_doesNotRevertIndependentPrerequisite")
+    void handleStepReopen_fanIn_doesNotRevertIndependentPrerequisite() {
+        User manager = User.builder().userId(UUID.randomUUID()).fullName("Manager A").build();
+        Step step3Def = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 3: Tổng hợp").duration(2).build();
+
+        // S1 và S2 độc lập nhau; S3 phụ thuộc cả S1 và S2
+        mockStep1.setStatus(AssignmentStatus.IN_PROGRESS);
+        mockStep2.setDependsOn(new HashSet<>());
+        mockStep2.setStatus(AssignmentStatus.RESOLVED);
+        TicketStep mockStep3 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(mockTicket)
+                .step(step3Def)
+                .status(AssignmentStatus.RESOLVED)
+                .dependsOn(new HashSet<>(List.of(mockStep1, mockStep2)))
+                .build();
+
+        when(ticketStepRepository.findById(mockStep1.getId())).thenReturn(Optional.of(mockStep1));
+        when(ticketRepository.lockTicketRowById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket.getTicketId()));
+        when(ticketRepository.findById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket));
+        when(ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(mockTicket.getTicketId()))
+                .thenReturn(List.of(mockStep1, mockStep2, mockStep3));
+        when(resolutionEvidenceRepository.findByTicketStep_IdIn(anyCollection())).thenReturn(Collections.emptyList());
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new TicketHistory());
+
+        workflowEngine.handleStepReopen(mockStep1.getId(), manager, "Làm lại bước 1");
+
+        assertThat(mockStep2.getStatus()).isEqualTo(AssignmentStatus.RESOLVED);
+        assertThat(mockStep3.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+        verify(ticketStepRepository, never()).save(mockStep2);
+        verify(ticketStepRepository, times(1)).save(mockStep3);
+        verify(resolutionEvidenceRepository).findByTicketStep_IdIn(Set.of(mockStep1.getId(), mockStep3.getId()));
+    }
+
+    @Test
+    @DisplayName("handleStepReopen_skipsCancelledAndDeletedSteps")
+    void handleStepReopen_skipsCancelledAndDeletedSteps() {
+        User manager = User.builder().userId(UUID.randomUUID()).fullName("Manager A").build();
+        TicketStep cancelledDep = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(mockTicket)
+                .status(AssignmentStatus.CANCELLED)
+                .dependsOn(new HashSet<>(List.of(mockStep1)))
+                .build();
+        TicketStep deletedDep = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(mockTicket)
+                .status(AssignmentStatus.RESOLVED)
+                .isDeleted(true)
+                .dependsOn(new HashSet<>(List.of(mockStep1)))
+                .build();
+
+        mockStep1.setStatus(AssignmentStatus.IN_PROGRESS);
+
+        when(ticketStepRepository.findById(mockStep1.getId())).thenReturn(Optional.of(mockStep1));
+        when(ticketRepository.lockTicketRowById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket.getTicketId()));
+        when(ticketRepository.findById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket));
+        when(ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(mockTicket.getTicketId()))
+                .thenReturn(List.of(mockStep1, cancelledDep, deletedDep));
+        when(resolutionEvidenceRepository.findByTicketStep_IdIn(anyCollection())).thenReturn(Collections.emptyList());
+
+        workflowEngine.handleStepReopen(mockStep1.getId(), manager, "Làm lại");
+
+        assertThat(cancelledDep.getStatus()).isEqualTo(AssignmentStatus.CANCELLED);
+        assertThat(deletedDep.getStatus()).isEqualTo(AssignmentStatus.RESOLVED);
+        verify(ticketStepRepository, never()).save(any(TicketStep.class));
+    }
+
+    @Test
+    @DisplayName("handleStepReopen_thenHandleStepCompletion_reActivatesOnlyNextReadyStep")
+    void handleStepReopen_thenHandleStepCompletion_reActivatesOnlyNextReadyStep() {
+        User manager = User.builder().userId(UUID.randomUUID()).fullName("Manager A").build();
+        Step step3Def = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 3: Hoàn tất").duration(3).build();
+        TicketStep mockStep3 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(mockTicket)
+                .step(step3Def)
+                .status(AssignmentStatus.RESOLVED)
+                .dependsOn(new HashSet<>(List.of(mockStep2)))
+                .build();
+
+        mockStep1.setStatus(AssignmentStatus.IN_PROGRESS);
+        mockStep2.setStatus(AssignmentStatus.RESOLVED);
+
+        when(ticketStepRepository.findById(mockStep1.getId())).thenReturn(Optional.of(mockStep1));
+        when(ticketRepository.lockTicketRowById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket.getTicketId()));
+        when(ticketRepository.findById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket));
+        when(ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(mockTicket.getTicketId()))
+                .thenReturn(List.of(mockStep1, mockStep2, mockStep3));
+        when(resolutionEvidenceRepository.findByTicketStep_IdIn(anyCollection())).thenReturn(Collections.emptyList());
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new TicketHistory());
+
+        // 1. Manager cho Bước 1 làm lại -> Bước 2 & 3 về ASSIGNED
+        workflowEngine.handleStepReopen(mockStep1.getId(), manager, "Làm lại bước 1");
+        assertThat(mockStep2.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+        assertThat(mockStep3.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+
+        // 2. Staff hoàn thành lại Bước 1 (RESOLVED) -> Bước 2 tự động sang IN_PROGRESS, Bước 3 vẫn ASSIGNED
+        mockStep1.setStatus(AssignmentStatus.RESOLVED);
+        workflowEngine.handleStepCompletion(mockStep1.getId());
+
+        assertThat(mockStep2.getStatus()).isEqualTo(AssignmentStatus.IN_PROGRESS);
+        assertThat(mockStep2.getStartedAt()).isNotNull();
+        assertThat(mockStep3.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
     }
 }

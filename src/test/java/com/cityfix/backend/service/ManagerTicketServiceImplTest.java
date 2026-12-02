@@ -961,6 +961,7 @@ class ManagerTicketServiceImplTest {
                 eq(TicketStatus.RESOLVED), eq(TicketStatus.IN_PROGRESS), contains("Bằng chứng chưa rõ nét, yêu cầu làm lại")
         );
         verify(ticketHistoryRepository).save(any(TicketHistory.class));
+        verify(ticketWorkflowEngine).handleStepReopen(stepId, managerUser, "Bằng chứng chưa rõ nét, yêu cầu làm lại");
     }
 
     @Test
@@ -1023,6 +1024,7 @@ class ManagerTicketServiceImplTest {
         assertThat(step.getNotes()).isEqualTo("Mở lại để kiểm tra lại hồ sơ");
         assertThat(ticket.getStatus()).isEqualTo(TicketStatus.RESOLVED);
         verify(ticketWorkflowEngine, never()).handleStepCompletion(any());
+        verify(ticketWorkflowEngine, never()).handleStepReopen(any(), any(), any());
         verify(ticketRepository).save(ticket);
         verify(notificationService).notifySosTicketStatusChanged(ticket, TicketStatus.COMPLETED, TicketStatus.RESOLVED);
         verify(ticketHistoryMapper).toTicketHistory(
@@ -1093,6 +1095,7 @@ class ManagerTicketServiceImplTest {
         assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
         verify(ticketRepository).save(ticket);
         verify(ticketHistoryRepository).save(any(TicketHistory.class));
+        verify(ticketWorkflowEngine).handleStepReopen(stepId, managerUser, "Sự cố tái phát, cần xử lý lại");
     }
 
     @Test
@@ -1153,6 +1156,48 @@ class ManagerTicketServiceImplTest {
         assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
         verify(notificationService).notifyStepStarted(eq(step), any());
         verify(ticketHistoryRepository).save(any(TicketHistory.class));
+        verify(ticketWorkflowEngine, never()).handleStepReopen(any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("updateResolvedTicketStepStatus_whenPrerequisitesNotMet_throwsStepPrerequisitesNotMet")
+    void updateResolvedTicketStepStatus_whenPrerequisitesNotMet_throwsStepPrerequisitesNotMet() {
+        mockCurrentUser(managerUser);
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
+
+        TicketStep prereqStep = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .status(com.cityfix.backend.model.enums.AssignmentStatus.IN_PROGRESS)
+                .build();
+
+        UUID stepId = UUID.randomUUID();
+        TicketStep dependentStep = TicketStep.builder()
+                .id(stepId)
+                .ticket(ticket)
+                .status(com.cityfix.backend.model.enums.AssignmentStatus.ASSIGNED)
+                .dependsOn(new HashSet<>(Set.of(prereqStep)))
+                .build();
+
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(dependentStep));
+
+        assertThatThrownBy(() -> managerTicketService.updateResolvedTicketStepStatus(
+                stepId, com.cityfix.backend.model.enums.AssignmentStatus.IN_PROGRESS, "Ép chạy sớm"))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.STEP_PREREQUISITES_NOT_MET);
+
+        assertThatThrownBy(() -> managerTicketService.updateResolvedTicketStepStatus(
+                stepId, com.cityfix.backend.model.enums.AssignmentStatus.RESOLVED, null))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.STEP_PREREQUISITES_NOT_MET);
+
+        assertThatThrownBy(() -> managerTicketService.updateResolvedTicketStepStatus(
+                stepId, com.cityfix.backend.model.enums.AssignmentStatus.COMPLETED, null))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.STEP_PREREQUISITES_NOT_MET);
     }
 
     @Test
@@ -1313,20 +1358,22 @@ class ManagerTicketServiceImplTest {
         assertThat(response).isNotNull();
         assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
 
-        // Kiểm tra bước 1 (Anchor) được kích hoạt IN_PROGRESS
+        // Kiểm tra bước 1 (Anchor) được kích hoạt IN_PROGRESS và tự động gán stepNumber = 1
         TicketStep anchorStep = ticket.getSteps().stream()
                 .filter(ts -> ts.getStep().getStepId().equals(s1.getStepId()))
                 .findFirst().orElseThrow();
         assertThat(anchorStep.getStatus()).isEqualTo(com.cityfix.backend.model.enums.AssignmentStatus.IN_PROGRESS);
+        assertThat(anchorStep.getStepNumber()).isEqualTo(1);
         assertThat(anchorStep.getStartedAt()).isNotNull();
         assertThat(anchorStep.getDeadline()).isNotNull();
         verify(notificationService).notifyStepStarted(eq(anchorStep), eq(managerUser));
 
-        // Kiểm tra bước 2 ở trạng thái ASSIGNED và phụ thuộc vào bước 1
+        // Kiểm tra bước 2 ở trạng thái ASSIGNED, tự động gán stepNumber = 2 và phụ thuộc vào bước 1
         TicketStep dependentStep = ticket.getSteps().stream()
                 .filter(ts -> ts.getStep().getStepId().equals(s2.getStepId()))
                 .findFirst().orElseThrow();
         assertThat(dependentStep.getStatus()).isEqualTo(com.cityfix.backend.model.enums.AssignmentStatus.ASSIGNED);
+        assertThat(dependentStep.getStepNumber()).isEqualTo(2);
         assertThat(dependentStep.getDependsOn()).contains(anchorStep);
     }
 
