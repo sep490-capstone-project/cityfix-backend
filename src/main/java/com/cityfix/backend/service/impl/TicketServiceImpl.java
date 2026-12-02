@@ -84,6 +84,7 @@ public class TicketServiceImpl implements TicketService {
     private final NotificationService notificationService;
     private final ApplicationEventPublisher eventPublisher;
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
+    private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
 
     private static final List<String> ALLOWED_IMAGE_MIME_TYPES = List.of(
             "image/jpeg",
@@ -1124,6 +1125,9 @@ public class TicketServiceImpl implements TicketService {
         managerDepartmentAccessValidator.validateStepAccess(currentUser, ticketStep, false);
 
         LocalDateTime now = LocalDateTime.now();
+        if (staffDeadlineViolationService != null && isStepPendingOrActive(ticketStep)) {
+            staffDeadlineViolationService.recordViolationIfOverdue(ticketStep, now);
+        }
         ticketStepMapper.updateDeadline(request, ticketStep);
         if (request.getDeadline() != null) {
             ticketStep.setDeadline(request.getDeadline());
@@ -1191,6 +1195,9 @@ public class TicketServiceImpl implements TicketService {
         for (TicketStep step : sortedSteps) {
             if (requestedDeadlines.containsKey(step.getId())) {
                 LocalDateTime newDeadline = requestedDeadlines.get(step.getId());
+                if (staffDeadlineViolationService != null && isStepPendingOrActive(step)) {
+                    staffDeadlineViolationService.recordViolationIfOverdue(step, now);
+                }
                 if (cascade && prevDeadline != null && isStepPendingOrActive(step)) {
                     step.setStartedAt(prevDeadline);
                 }

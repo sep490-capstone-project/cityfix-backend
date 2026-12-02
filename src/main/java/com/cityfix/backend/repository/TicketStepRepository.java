@@ -3,6 +3,7 @@ package com.cityfix.backend.repository;
 import com.cityfix.backend.model.entity.Ticket;
 import com.cityfix.backend.model.entity.TicketStep;
 import com.cityfix.backend.model.enums.AssignmentStatus;
+import com.cityfix.backend.model.enums.TicketStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -10,6 +11,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.UUID;
 
@@ -83,4 +86,20 @@ public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
            "LEFT JOIN FETCH ud.department d " +
            "WHERE ts.id = :stepId")
     java.util.Optional<TicketStep> findByIdWithAssigneeAndDepartment(@Param("stepId") UUID stepId);
+
+    @EntityGraph(attributePaths = {"ticket", "step", "assignee", "assignee.userProfile", "assignee.userProfile.role", "dependsOn"})
+    @Query("""
+        SELECT ts FROM TicketStep ts
+        WHERE ts.isDeleted = false
+          AND ts.assignee IS NOT NULL
+          AND ts.deadline IS NOT NULL
+          AND ts.deadline < :now
+          AND ts.status IN :activeStatuses
+          AND ts.ticket.status NOT IN :excludedTicketStatuses
+        """)
+    List<TicketStep> findOverdueActiveSteps(
+            @Param("now") LocalDateTime now,
+            @Param("activeStatuses") Collection<AssignmentStatus> activeStatuses,
+            @Param("excludedTicketStatuses") Collection<TicketStatus> excludedTicketStatuses
+    );
 }

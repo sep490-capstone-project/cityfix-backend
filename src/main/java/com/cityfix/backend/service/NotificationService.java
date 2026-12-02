@@ -10,6 +10,7 @@ import com.cityfix.backend.model.enums.TicketStatus;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.UUID;
 
@@ -22,6 +23,8 @@ public interface NotificationService {
     void notifyStepStarted(TicketStep step, User staff);
 
     void notifyStepCompleted(TicketStep step, User staff, boolean isTicketResolved);
+
+    void notifyStepDeadlineExceeded(TicketStep step, User staff, LocalDateTime deadline);
     
     void notifyRecurringTicketAlert(Ticket ticket, long occurrenceCount, Collection<UUID> recurringTicketIds);
     

@@ -1359,4 +1359,33 @@ class NotificationServiceTest {
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.UNAUTHENTICATED);
     }
+
+    @Test
+    @DisplayName("notifyStepDeadlineExceeded_notifiesAssignedStaffAndDepartmentManagers")
+    void notifyStepDeadlineExceeded_notifiesAssignedStaffAndDepartmentManagers() {
+        java.time.LocalDateTime deadline = java.time.LocalDateTime.of(2026, 5, 16, 13, 0);
+        ticketStep.setDeadline(deadline);
+
+        when(departmentRepository.findById(department.getDepartmentId())).thenReturn(Optional.of(department));
+        when(userDepartmentRepository.findDepartmentsByUserId(staff.getUserId())).thenReturn(List.of(department));
+        when(userDepartmentRepository.findActiveManagersByDepartmentIds(any())).thenReturn(List.of(manager1));
+        when(userRepository.findActiveManagersByDepartmentIds(any())).thenReturn(List.of(manager2));
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(notificationMapper.toResponse(any(UserNotification.class))).thenAnswer(inv -> {
+            UserNotification un = inv.getArgument(0);
+            return NotificationResponse.builder()
+                    .userId(un.getUser().getUserId())
+                    .title(un.getNotification().getTitle())
+                    .content(un.getNotification().getContent())
+                    .build();
+        });
+
+        notificationService.notifyStepDeadlineExceeded(ticketStep, staff, deadline);
+
+        // 2 notifications saved: 1 for staff, 1 for department managers (manager1 & manager2)
+        verify(notificationRepository, times(2)).save(any(Notification.class));
+        verify(messagingTemplate).convertAndSend(eq("/topic/notifications/" + staff.getUserId()), any(NotificationResponse.class));
+        verify(messagingTemplate).convertAndSend(eq("/topic/notifications/" + manager1.getUserId()), any(NotificationResponse.class));
+        verify(messagingTemplate).convertAndSend(eq("/topic/notifications/" + manager2.getUserId()), any(NotificationResponse.class));
+    }
 }

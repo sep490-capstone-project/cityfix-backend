@@ -39,7 +39,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -417,6 +419,68 @@ public class NotificationServiceImpl implements NotificationService {
 
         log.info("Sent step-completed notifications for ticketId={}, stepId={}, actorId={}, isTicketResolved={}, citizenCount={}, managerCount={}",
                 ticket.getTicketId(), step.getId(), actorId, isTicketResolved, citizenRecipients.size(), managerRecipients.size());
+    }
+
+    @Override
+    @Transactional
+    public void notifyStepDeadlineExceeded(TicketStep step, User staff, LocalDateTime deadline) {
+        if (step == null || step.getTicket() == null) {
+            return;
+        }
+
+        Ticket ticket = step.getTicket();
+        User effectiveStaff = staff != null ? staff : step.getAssignee();
+        if (effectiveStaff == null) {
+            return;
+        }
+
+        UUID staffId = effectiveStaff.getUserId();
+        LocalDateTime effectiveDeadline = deadline != null ? deadline : step.getDeadline();
+        String formattedDeadline = effectiveDeadline != null
+                ? effectiveDeadline.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
+                : "không xác định";
+
+        String stepName = (step.getStep() != null && step.getStep().getStepName() != null && !step.getStep().getStepName().isBlank())
+                ? step.getStep().getStepName()
+                : "Bước xử lý";
+        String staffName = (effectiveStaff.getFullName() != null && !effectiveStaff.getFullName().isBlank())
+                ? effectiveStaff.getFullName()
+                : (effectiveStaff.getEmail() != null ? effectiveStaff.getEmail() : "Cán bộ xử lý");
+        String address = (ticket.getAddress() != null && !ticket.getAddress().isBlank())
+                ? ticket.getAddress()
+                : "";
+        String locationSuffix = address.isEmpty() ? "" : " (Sự cố tại: " + address + ")";
+
+        // 1. Gửi thông báo quá hạn cho Staff xử lý bước đó
+        if (isEligibleRecipient(effectiveStaff, null)) {
+            String staffTitle = "[Quá hạn deadline] Bước xử lý đã quá thời hạn";
+            String staffContent = "Bước '" + stepName + "'" + locationSuffix
+                    + " đã quá hạn deadline (" + formattedDeadline + "). "
+                    + "Bạn hiện không thể tải lên bằng chứng hay chuyển trạng thái bước này. "
+                    + "Vui lòng liên hệ quản lý để gia hạn deadline.";
+            createAndSendNotification(ticket, List.of(effectiveStaff), staffTitle, staffContent);
+        }
+
+        // 2. Gửi thông báo quá hạn cho Manager quản lý phòng ban của Staff / Ticket
+        List<User> managers = resolveDepartmentManagers(effectiveStaff);
+        List<User> managerRecipients = new ArrayList<>();
+        Set<UUID> notifiedManagerIds = new HashSet<>();
+        for (User manager : managers) {
+            if (isEligibleRecipient(manager, staffId) && notifiedManagerIds.add(manager.getUserId())) {
+                managerRecipients.add(manager);
+            }
+        }
+
+        if (!managerRecipients.isEmpty()) {
+            String managerTitle = "[Cảnh báo quá hạn] Nhân viên trễ deadline xử lý sự cố";
+            String managerContent = "Nhân viên " + staffName + " đã trễ deadline (" + formattedDeadline + ") "
+                    + "tại bước '" + stepName + "'" + locationSuffix + ". "
+                    + "Bước xử lý hiện đã bị khóa cập nhật đối với nhân viên, vui lòng kiểm tra và gia hạn deadline nếu cần.";
+            createAndSendNotification(ticket, managerRecipients, managerTitle, managerContent);
+        }
+
+        log.info("Sent step-deadline-exceeded notifications for ticketId={}, stepId={}, staffId={}, managerCount={}",
+                ticket.getTicketId(), step.getId(), staffId, managerRecipients.size());
     }
 
     private List<User> resolveManagersForRecurringTickets(Collection<UUID> recurringTicketIds) {

@@ -243,6 +243,11 @@ public enum ErrorCode {
             "Chưa thể thực hiện bước này do các bước phụ thuộc tiên quyết chưa hoàn thành"
     ),
 
+    STEP_DEADLINE_EXCEEDED(
+            HttpStatus.BAD_REQUEST,
+            "Bước xử lý đã quá hạn deadline. Bạn không thể tải lên bằng chứng hoặc chuyển trạng thái; vui lòng liên hệ quản lý để gia hạn."
+    ),
+
     DUPLICATE_STEP_ASSIGNMENT(
             HttpStatus.BAD_REQUEST,
             "Không được giao trùng một bước xử lý nhiều lần trong vé."
