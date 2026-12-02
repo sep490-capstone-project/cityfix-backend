@@ -48,6 +48,7 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
     private final ResolutionEvidenceRepository resolutionEvidenceRepository;
     private final TicketHistoryMapper ticketHistoryMapper;
     private final com.cityfix.backend.service.NotificationService notificationService;
+    private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -89,6 +90,10 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
         }
         completedStep.setUpdatedAt(now);
         ticketStepRepository.save(completedStep);
+
+        if (staffDeadlineViolationService != null) {
+            staffDeadlineViolationService.recordViolationOnStepCompletion(completedStep);
+        }
 
         // Fetch all steps for this ticket with dependencies eager-loaded
         List<TicketStep> steps = ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(ticketId);

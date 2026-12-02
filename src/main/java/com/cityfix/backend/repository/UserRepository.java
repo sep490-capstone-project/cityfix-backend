@@ -104,6 +104,22 @@ public interface UserRepository extends JpaRepository<User, UUID> {
         SELECT DISTINCT u FROM User u
         JOIN u.userProfile up
         JOIN up.role r
+        WHERE UPPER(r.roleName) = 'STAFF'
+          AND u.status = :status
+          AND u.isDeleted = false
+        ORDER BY u.createdAt ASC, u.userId ASC
+        """)
+    List<User> findAllStaffByStatus(@Param("status") UserStatus status);
+
+    default List<User> findAllActiveStaff() {
+        return findAllStaffByStatus(UserStatus.ACTIVE);
+    }
+
+    @EntityGraph(attributePaths = {"userProfile", "userProfile.role", "userAddress"})
+    @Query("""
+        SELECT DISTINCT u FROM User u
+        JOIN u.userProfile up
+        JOIN up.role r
         WHERE UPPER(r.roleName) = 'MANAGER'
           AND u.status = :status
           AND u.isDeleted = false

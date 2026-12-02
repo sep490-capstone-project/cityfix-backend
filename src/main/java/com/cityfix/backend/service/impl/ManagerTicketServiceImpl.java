@@ -65,6 +65,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
     private final com.cityfix.backend.service.NotificationService notificationService;
     private final EmailService emailService;
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
+    private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
 
     private User getCurrentUser() {
         String email = SecurityUtils.getCurrentUserEmail();
@@ -916,6 +917,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
         managerDepartmentAccessValidator.validateStepAccess(currentUser, ticketStep, false);
 
         LocalDateTime now = LocalDateTime.now();
+        if (staffDeadlineViolationService != null && isStepPendingOrActive(ticketStep)) {
+            staffDeadlineViolationService.recordViolationIfOverdue(ticketStep, now);
+        }
         ticketStepMapper.updateDeadline(request, ticketStep);
         if (request.getDeadline() != null) {
             ticketStep.setDeadline(request.getDeadline());
@@ -991,6 +995,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
         for (TicketStep step : sortedSteps) {
             if (requestedDeadlines.containsKey(step.getId())) {
                 LocalDateTime newDeadline = requestedDeadlines.get(step.getId());
+                if (staffDeadlineViolationService != null && isStepPendingOrActive(step)) {
+                    staffDeadlineViolationService.recordViolationIfOverdue(step, now);
+                }
                 if (cascade && prevDeadline != null && isStepPendingOrActive(step)) {
                     step.setStartedAt(prevDeadline);
                 }
@@ -999,6 +1006,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 prevDeadline = newDeadline;
                 cascade = true;
             } else if (cascade && prevDeadline != null && isStepPendingOrActive(step)) {
+                if (staffDeadlineViolationService != null) {
+                    staffDeadlineViolationService.recordViolationIfOverdue(step, now);
+                }
                 int duration = (step.getStep() != null && step.getStep().getDuration() != null && step.getStep().getDuration() > 0)
                         ? step.getStep().getDuration()
                         : 0;
@@ -1057,6 +1067,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                     foundTarget = true;
                 }
             } else if (isStepPendingOrActive(s) && prevDeadline != null) {
+                if (staffDeadlineViolationService != null) {
+                    staffDeadlineViolationService.recordViolationIfOverdue(s, now);
+                }
                 int duration = (s.getStep() != null && s.getStep().getDuration() != null && s.getStep().getDuration() > 0)
                         ? s.getStep().getDuration()
                         : 0;

@@ -49,6 +49,7 @@ public class StaffTicketServiceImpl implements StaffTicketService {
     private final EmailService emailService;
     private final com.cityfix.backend.service.NotificationService notificationService;
     private final com.cityfix.backend.service.TicketWorkflowEngine ticketWorkflowEngine;
+    private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
 
     private static final Map<TicketStatus, Set<TicketStatus>> ALLOWED_TRANSITIONS = Map.of(
             TicketStatus.ASSIGNED, Set.of(TicketStatus.IN_PROGRESS, TicketStatus.REJECTED),
@@ -127,6 +128,19 @@ public class StaffTicketServiceImpl implements StaffTicketService {
                 || status == AssignmentStatus.IN_PROGRESS;
     }
 
+    private void validateStepNotOverdue(TicketStep step) {
+        if (step == null || step.getDeadline() == null) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (now.isAfter(step.getDeadline())) {
+            if (staffDeadlineViolationService != null) {
+                staffDeadlineViolationService.recordViolationIfOverdueInNewTx(step, now);
+            }
+            throw new AppException(ErrorCode.STEP_DEADLINE_EXCEEDED);
+        }
+    }
+
     @Override
     @Transactional
     public TicketResponse updateTicketStatus(UUID ticketId, TicketStatus targetStatus, UpdateStaffTicketStatusRequest request) {
@@ -151,6 +165,10 @@ public class StaffTicketServiceImpl implements StaffTicketService {
 
             if (!admin && !isStepAssignedToUserOrDepartment(targetStep, currentUser)) {
                 throw new AppException(ErrorCode.FORBIDDEN);
+            }
+
+            if (!admin) {
+                validateStepNotOverdue(targetStep);
             }
 
             if (targetStatus == TicketStatus.RESOLVED || targetStatus == TicketStatus.COMPLETED) {
@@ -270,6 +288,9 @@ public class StaffTicketServiceImpl implements StaffTicketService {
             }
             for (TicketStep step : targetSteps) {
                 validateStepPrerequisites(step);
+                if (!admin) {
+                    validateStepNotOverdue(step);
+                }
             }
             for (TicketStep step : targetSteps) {
                 step.setStatus(AssignmentStatus.IN_PROGRESS);
@@ -297,6 +318,13 @@ public class StaffTicketServiceImpl implements StaffTicketService {
         }
 
         if (targetStatus == TicketStatus.CANCELLED || targetStatus == TicketStatus.REJECTED) {
+            if (!admin) {
+                for (TicketStep s : steps) {
+                    if (isActiveStatus(s.getStatus()) && isStepAssignedToUserOrDepartment(s, currentUser)) {
+                        validateStepNotOverdue(s);
+                    }
+                }
+            }
             ticket.setStatus(targetStatus);
             ticket = ticketRepository.save(ticket);
 
@@ -372,6 +400,7 @@ public class StaffTicketServiceImpl implements StaffTicketService {
         }
 
         validateStepPrerequisites(targetStep);
+        validateStepNotOverdue(targetStep);
 
         List<ImageUploadResponse> uploadResponses = ticketService.uploadImage(files, "cityfix/evidences");
 
