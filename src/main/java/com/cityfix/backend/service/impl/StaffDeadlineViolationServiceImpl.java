@@ -25,13 +25,16 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.*;
+import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -57,9 +60,19 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
     private final DepartmentRepository departmentRepository;
     private final NotificationService notificationService;
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
+    private final PlatformTransactionManager transactionManager;
+
+    private boolean executeInRequiresNew(BooleanSupplier action) {
+        if (transactionManager == null) {
+            return action.getAsBoolean();
+        }
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        Boolean result = template.execute(status -> action.getAsBoolean());
+        return Boolean.TRUE.equals(result);
+    }
 
     @Override
-    @Transactional
     public int scanAndRecordOverdueSteps() {
         LocalDateTime now = LocalDateTime.now();
         List<TicketStep> overdueSteps = ticketStepRepository.findOverdueActiveSteps(
@@ -75,7 +88,7 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
         int recordedCount = 0;
         for (TicketStep step : overdueSteps) {
             try {
-                if (recordViolationInternal(step, now, false)) {
+                if (executeInRequiresNew(() -> recordViolationInternal(step, now, false))) {
                     recordedCount++;
                 }
             } catch (DataIntegrityViolationException ex) {
@@ -90,32 +103,37 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
     }
 
     @Override
-    @Transactional
     public boolean recordViolationIfOverdue(TicketStep step, LocalDateTime referenceTime) {
         LocalDateTime effectiveTime = referenceTime != null ? referenceTime : LocalDateTime.now();
-        return recordViolationInternal(step, effectiveTime, false);
+        try {
+            return executeInRequiresNew(() -> recordViolationInternal(step, effectiveTime, false));
+        } catch (DataIntegrityViolationException ex) {
+            log.debug("Deadline violation already recorded concurrently for stepId={}",
+                    step != null ? step.getId() : null);
+            return false;
+        }
     }
 
     @Override
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public boolean recordViolationIfOverdueInNewTx(TicketStep step, LocalDateTime referenceTime) {
         if (step == null) {
             return false;
         }
-        TicketStep managedStep = (step.getId() != null)
-                ? ticketStepRepository.findById(step.getId()).orElse(step)
-                : step;
         LocalDateTime effectiveTime = referenceTime != null ? referenceTime : LocalDateTime.now();
         try {
-            return recordViolationInternal(managedStep, effectiveTime, false);
+            return executeInRequiresNew(() -> {
+                TicketStep managedStep = (step.getId() != null)
+                        ? ticketStepRepository.findById(step.getId()).orElse(step)
+                        : step;
+                return recordViolationInternal(managedStep, effectiveTime, false);
+            });
         } catch (DataIntegrityViolationException ex) {
-            log.debug("Deadline violation already recorded concurrently for stepId={}", managedStep.getId());
+            log.debug("Deadline violation already recorded concurrently for stepId={}", step.getId());
             return false;
         }
     }
 
     @Override
-    @Transactional
     public void recordViolationOnStepCompletion(TicketStep step) {
         if (step == null || step.getDeadline() == null) {
             return;
@@ -124,7 +142,11 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
         if (!completionTime.isAfter(step.getDeadline())) {
             return;
         }
-        recordViolationInternal(step, completionTime, true);
+        try {
+            executeInRequiresNew(() -> recordViolationInternal(step, completionTime, true));
+        } catch (DataIntegrityViolationException ex) {
+            log.debug("Deadline violation already recorded concurrently on completion for stepId={}", step.getId());
+        }
     }
 
     private boolean recordViolationInternal(TicketStep step, LocalDateTime referenceTime, boolean isCompletion) {
@@ -149,7 +171,7 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
             if (isCompletion && existing.getCompletedAt() == null) {
                 existing.setCompletedAt(referenceTime);
                 existing.setUpdatedAt(LocalDateTime.now());
-                violationRepository.save(existing);
+                violationRepository.saveAndFlush(existing);
             }
             return false;
         }
@@ -168,19 +190,19 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
                 .completedAt(isCompletion ? referenceTime : null)
                 .build();
 
-        violationRepository.save(violation);
+        violationRepository.saveAndFlush(violation);
 
         if (notificationService != null) {
             try {
-                notificationService.notifyStepDeadlineExceeded(step, assignee, deadline);
+                notificationService.notifyStepDeadlineExceeded(step, assignee, deadline, isCompletion);
             } catch (Exception ex) {
                 log.error("Lỗi khi gửi thông báo quá hạn deadline cho stepId={}, staffId={}: {}",
                         stepId, staffId, ex.getMessage(), ex);
             }
         }
 
-        log.info("Recorded staff deadline violation: staffId={}, ticketId={}, stepId={}, deadline={}, missedAt={}",
-                staffId, step.getTicket().getTicketId(), stepId, deadline, referenceTime);
+        log.info("Recorded staff deadline violation: staffId={}, ticketId={}, stepId={}, deadline={}, missedAt={}, isCompletion={}",
+                staffId, step.getTicket().getTicketId(), stepId, deadline, referenceTime, isCompletion);
         return true;
     }
 

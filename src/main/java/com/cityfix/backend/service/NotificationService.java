@@ -24,7 +24,11 @@ public interface NotificationService {
 
     void notifyStepCompleted(TicketStep step, User staff, boolean isTicketResolved);
 
-    void notifyStepDeadlineExceeded(TicketStep step, User staff, LocalDateTime deadline);
+    void notifyStepDeadlineExceeded(TicketStep step, User staff, LocalDateTime deadline, boolean stepAlreadyCompleted);
+
+    default void notifyStepDeadlineExceeded(TicketStep step, User staff, LocalDateTime deadline) {
+        notifyStepDeadlineExceeded(step, staff, deadline, false);
+    }
     
     void notifyRecurringTicketAlert(Ticket ticket, long occurrenceCount, Collection<UUID> recurringTicketIds);
     

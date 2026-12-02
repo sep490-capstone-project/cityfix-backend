@@ -19,9 +19,13 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -51,6 +55,8 @@ class StaffDeadlineViolationServiceImplTest {
     private NotificationService notificationService;
     @Mock
     private ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
+    @Mock
+    private PlatformTransactionManager transactionManager;
 
     @InjectMocks
     private StaffDeadlineViolationServiceImpl service;
@@ -123,6 +129,9 @@ class StaffDeadlineViolationServiceImplTest {
                 .stepName("Khảo sát hiện trường")
                 .duration(4)
                 .build();
+
+        lenient().when(transactionManager.getTransaction(any(TransactionDefinition.class)))
+                .thenAnswer(inv -> new SimpleTransactionStatus());
     }
 
     @AfterEach
@@ -158,13 +167,13 @@ class StaffDeadlineViolationServiceImplTest {
         when(ticketStepRepository.findOverdueActiveSteps(any(), any(), any())).thenReturn(List.of(overdueStep));
         when(violationRepository.findByTicketStepIdAndStaff_UserIdAndDeadline(overdueStep.getId(), staff1.getUserId(), pastDeadline))
                 .thenReturn(Optional.empty());
-        when(violationRepository.save(any(StaffDeadlineViolation.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(violationRepository.saveAndFlush(any(StaffDeadlineViolation.class))).thenAnswer(inv -> inv.getArgument(0));
 
         int recorded = service.scanAndRecordOverdueSteps();
 
         assertThat(recorded).isEqualTo(1);
         ArgumentCaptor<StaffDeadlineViolation> captor = ArgumentCaptor.forClass(StaffDeadlineViolation.class);
-        verify(violationRepository).save(captor.capture());
+        verify(violationRepository).saveAndFlush(captor.capture());
         StaffDeadlineViolation saved = captor.getValue();
         assertThat(saved.getStaff()).isEqualTo(staff1);
         assertThat(saved.getTicketStepId()).isEqualTo(overdueStep.getId());
@@ -174,7 +183,56 @@ class StaffDeadlineViolationServiceImplTest {
         assertThat(saved.getMissedAt()).isNotNull();
         assertThat(saved.getCompletedAt()).isNull();
 
-        verify(notificationService).notifyStepDeadlineExceeded(overdueStep, staff1, pastDeadline);
+        verify(notificationService).notifyStepDeadlineExceeded(overdueStep, staff1, pastDeadline, false);
+    }
+
+    @Test
+    @DisplayName("scanAndRecordOverdueSteps_whenFirstStepHitsConstraintViolation_isolatesTxAndCommitsSecondStep")
+    void scanAndRecordOverdueSteps_whenFirstStepHitsConstraintViolation_isolatesTxAndCommitsSecondStep() {
+        LocalDateTime deadline1 = LocalDateTime.now().minusMinutes(10);
+        LocalDateTime deadline2 = LocalDateTime.now().minusMinutes(5);
+
+        TicketStep step1 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(masterStep)
+                .assignee(staff1)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .deadline(deadline1)
+                .dependsOn(new HashSet<>())
+                .build();
+
+        TicketStep step2 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(masterStep)
+                .assignee(staff2)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .deadline(deadline2)
+                .dependsOn(new HashSet<>())
+                .build();
+
+        when(ticketStepRepository.findOverdueActiveSteps(any(), any(), any())).thenReturn(List.of(step1, step2));
+        when(violationRepository.findByTicketStepIdAndStaff_UserIdAndDeadline(step1.getId(), staff1.getUserId(), deadline1))
+                .thenReturn(Optional.empty());
+        when(violationRepository.findByTicketStepIdAndStaff_UserIdAndDeadline(step2.getId(), staff2.getUserId(), deadline2))
+                .thenReturn(Optional.empty());
+
+        when(violationRepository.saveAndFlush(any(StaffDeadlineViolation.class)))
+                .thenThrow(new DataIntegrityViolationException("duplicate key"))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        int recorded = service.scanAndRecordOverdueSteps();
+
+        assertThat(recorded).isEqualTo(1);
+        ArgumentCaptor<TransactionDefinition> txDefCaptor = ArgumentCaptor.forClass(TransactionDefinition.class);
+        verify(transactionManager, times(2)).getTransaction(txDefCaptor.capture());
+        assertThat(txDefCaptor.getAllValues())
+                .allMatch(def -> def.getPropagationBehavior() == TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        verify(transactionManager, times(1)).rollback(any());
+        verify(transactionManager, times(1)).commit(any());
+        verify(notificationService, never()).notifyStepDeadlineExceeded(eq(step1), any(), any(), anyBoolean());
+        verify(notificationService).notifyStepDeadlineExceeded(step2, staff2, deadline2, false);
     }
 
     @Test
@@ -201,8 +259,8 @@ class StaffDeadlineViolationServiceImplTest {
         int recorded = service.scanAndRecordOverdueSteps();
 
         assertThat(recorded).isZero();
-        verify(violationRepository, never()).save(any());
-        verify(notificationService, never()).notifyStepDeadlineExceeded(any(), any(), any());
+        verify(violationRepository, never()).saveAndFlush(any());
+        verify(notificationService, never()).notifyStepDeadlineExceeded(any(), any(), any(), anyBoolean());
     }
 
     @Test
@@ -227,13 +285,13 @@ class StaffDeadlineViolationServiceImplTest {
         when(ticketStepRepository.findOverdueActiveSteps(any(), any(), any())).thenReturn(List.of(readyStep));
         when(violationRepository.findByTicketStepIdAndStaff_UserIdAndDeadline(readyStep.getId(), staff2.getUserId(), pastDeadline))
                 .thenReturn(Optional.empty());
-        when(violationRepository.save(any(StaffDeadlineViolation.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(violationRepository.saveAndFlush(any(StaffDeadlineViolation.class))).thenAnswer(inv -> inv.getArgument(0));
 
         int recorded = service.scanAndRecordOverdueSteps();
 
         assertThat(recorded).isEqualTo(1);
-        verify(violationRepository).save(any(StaffDeadlineViolation.class));
-        verify(notificationService).notifyStepDeadlineExceeded(readyStep, staff2, pastDeadline);
+        verify(violationRepository).saveAndFlush(any(StaffDeadlineViolation.class));
+        verify(notificationService).notifyStepDeadlineExceeded(readyStep, staff2, pastDeadline, false);
     }
 
     @Test
@@ -266,8 +324,8 @@ class StaffDeadlineViolationServiceImplTest {
         int recorded = service.scanAndRecordOverdueSteps();
 
         assertThat(recorded).isZero();
-        verify(violationRepository, never()).save(any());
-        verify(notificationService, never()).notifyStepDeadlineExceeded(any(), any(), any());
+        verify(violationRepository, never()).saveAndFlush(any());
+        verify(notificationService, never()).notifyStepDeadlineExceeded(any(), any(), any(), anyBoolean());
     }
 
     @Test
@@ -286,13 +344,13 @@ class StaffDeadlineViolationServiceImplTest {
 
         when(violationRepository.findByTicketStepIdAndStaff_UserIdAndDeadline(step.getId(), staff1.getUserId(), newExtendedDeadline))
                 .thenReturn(Optional.empty());
-        when(violationRepository.save(any(StaffDeadlineViolation.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(violationRepository.saveAndFlush(any(StaffDeadlineViolation.class))).thenAnswer(inv -> inv.getArgument(0));
 
         boolean recorded = service.recordViolationIfOverdue(step, LocalDateTime.now());
 
         assertThat(recorded).isTrue();
-        verify(violationRepository).save(any(StaffDeadlineViolation.class));
-        verify(notificationService).notifyStepDeadlineExceeded(step, staff1, newExtendedDeadline);
+        verify(violationRepository).saveAndFlush(any(StaffDeadlineViolation.class));
+        verify(notificationService).notifyStepDeadlineExceeded(step, staff1, newExtendedDeadline, false);
     }
 
     @Test
@@ -311,8 +369,33 @@ class StaffDeadlineViolationServiceImplTest {
 
         service.recordViolationOnStepCompletion(step);
 
-        verify(violationRepository, never()).save(any());
-        verify(notificationService, never()).notifyStepDeadlineExceeded(any(), any(), any());
+        verify(violationRepository, never()).saveAndFlush(any());
+        verify(notificationService, never()).notifyStepDeadlineExceeded(any(), any(), any(), anyBoolean());
+    }
+
+    @Test
+    @DisplayName("recordViolationOnStepCompletion_newLateCompletionViolation_notifiesWithStepAlreadyCompletedTrue")
+    void recordViolationOnStepCompletion_newLateCompletionViolation_notifiesWithStepAlreadyCompletedTrue() {
+        LocalDateTime deadline = LocalDateTime.now().minusMinutes(2);
+        LocalDateTime completedAt = LocalDateTime.now();
+        TicketStep step = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(masterStep)
+                .assignee(staff1)
+                .status(AssignmentStatus.RESOLVED)
+                .deadline(deadline)
+                .completedAt(completedAt)
+                .build();
+
+        when(violationRepository.findByTicketStepIdAndStaff_UserIdAndDeadline(step.getId(), staff1.getUserId(), deadline))
+                .thenReturn(Optional.empty());
+        when(violationRepository.saveAndFlush(any(StaffDeadlineViolation.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.recordViolationOnStepCompletion(step);
+
+        verify(violationRepository).saveAndFlush(any(StaffDeadlineViolation.class));
+        verify(notificationService).notifyStepDeadlineExceeded(step, staff1, deadline, true);
     }
 
     @Test
@@ -346,8 +429,8 @@ class StaffDeadlineViolationServiceImplTest {
         service.recordViolationOnStepCompletion(step);
 
         assertThat(existing.getCompletedAt()).isEqualTo(completedAt);
-        verify(violationRepository).save(existing);
-        verify(notificationService, never()).notifyStepDeadlineExceeded(any(), any(), any());
+        verify(violationRepository).saveAndFlush(existing);
+        verify(notificationService, never()).notifyStepDeadlineExceeded(any(), any(), any(), anyBoolean());
     }
 
     @Test

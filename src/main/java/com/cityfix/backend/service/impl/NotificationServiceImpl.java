@@ -423,7 +423,7 @@ public class NotificationServiceImpl implements NotificationService {
 
     @Override
     @Transactional
-    public void notifyStepDeadlineExceeded(TicketStep step, User staff, LocalDateTime deadline) {
+    public void notifyStepDeadlineExceeded(TicketStep step, User staff, LocalDateTime deadline, boolean stepAlreadyCompleted) {
         if (step == null || step.getTicket() == null) {
             return;
         }
@@ -453,11 +453,20 @@ public class NotificationServiceImpl implements NotificationService {
 
         // 1. Gửi thông báo quá hạn cho Staff xử lý bước đó
         if (isEligibleRecipient(effectiveStaff, null)) {
-            String staffTitle = "[Quá hạn deadline] Bước xử lý đã quá thời hạn";
-            String staffContent = "Bước '" + stepName + "'" + locationSuffix
-                    + " đã quá hạn deadline (" + formattedDeadline + "). "
-                    + "Bạn hiện không thể tải lên bằng chứng hay chuyển trạng thái bước này. "
-                    + "Vui lòng liên hệ quản lý để gia hạn deadline.";
+            String staffTitle;
+            String staffContent;
+            if (stepAlreadyCompleted) {
+                staffTitle = "[Trễ deadline] Bước xử lý hoàn thành sau thời hạn";
+                staffContent = "Bước '" + stepName + "'" + locationSuffix
+                        + " đã được hoàn thành sau hạn deadline (" + formattedDeadline + "). "
+                        + "Lần trễ hạn này đã được hệ thống ghi nhận vào thống kê tháng.";
+            } else {
+                staffTitle = "[Quá hạn deadline] Bước xử lý đã quá thời hạn";
+                staffContent = "Bước '" + stepName + "'" + locationSuffix
+                        + " đã quá hạn deadline (" + formattedDeadline + "). "
+                        + "Bạn hiện không thể tải lên bằng chứng hay chuyển trạng thái bước này. "
+                        + "Vui lòng liên hệ quản lý để gia hạn deadline.";
+            }
             createAndSendNotification(ticket, List.of(effectiveStaff), staffTitle, staffContent);
         }
 
@@ -472,15 +481,24 @@ public class NotificationServiceImpl implements NotificationService {
         }
 
         if (!managerRecipients.isEmpty()) {
-            String managerTitle = "[Cảnh báo quá hạn] Nhân viên trễ deadline xử lý sự cố";
-            String managerContent = "Nhân viên " + staffName + " đã trễ deadline (" + formattedDeadline + ") "
-                    + "tại bước '" + stepName + "'" + locationSuffix + ". "
-                    + "Bước xử lý hiện đã bị khóa cập nhật đối với nhân viên, vui lòng kiểm tra và gia hạn deadline nếu cần.";
+            String managerTitle;
+            String managerContent;
+            if (stepAlreadyCompleted) {
+                managerTitle = "[Trễ deadline] Nhân viên hoàn thành bước xử lý sau thời hạn";
+                managerContent = "Nhân viên " + staffName + " đã hoàn thành bước '" + stepName + "'" + locationSuffix
+                        + " sau hạn deadline (" + formattedDeadline + "). "
+                        + "Hệ thống đã ghi nhận lần trễ hạn này vào thống kê tháng.";
+            } else {
+                managerTitle = "[Cảnh báo quá hạn] Nhân viên trễ deadline xử lý sự cố";
+                managerContent = "Nhân viên " + staffName + " đã trễ deadline (" + formattedDeadline + ") "
+                        + "tại bước '" + stepName + "'" + locationSuffix + ". "
+                        + "Bước xử lý hiện đã bị khóa cập nhật đối với nhân viên, vui lòng kiểm tra và gia hạn deadline nếu cần.";
+            }
             createAndSendNotification(ticket, managerRecipients, managerTitle, managerContent);
         }
 
-        log.info("Sent step-deadline-exceeded notifications for ticketId={}, stepId={}, staffId={}, managerCount={}",
-                ticket.getTicketId(), step.getId(), staffId, managerRecipients.size());
+        log.info("Sent step-deadline-exceeded notifications for ticketId={}, stepId={}, staffId={}, stepAlreadyCompleted={}, managerCount={}",
+                ticket.getTicketId(), step.getId(), staffId, stepAlreadyCompleted, managerRecipients.size());
     }
 
     private List<User> resolveManagersForRecurringTickets(Collection<UUID> recurringTicketIds) {
