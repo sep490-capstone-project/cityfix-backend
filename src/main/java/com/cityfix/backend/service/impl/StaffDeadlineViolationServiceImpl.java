@@ -104,18 +104,6 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
 
     @Override
     public boolean recordViolationIfOverdue(TicketStep step, LocalDateTime referenceTime) {
-        LocalDateTime effectiveTime = referenceTime != null ? referenceTime : LocalDateTime.now();
-        try {
-            return executeInRequiresNew(() -> recordViolationInternal(step, effectiveTime, false));
-        } catch (DataIntegrityViolationException ex) {
-            log.debug("Deadline violation already recorded concurrently for stepId={}",
-                    step != null ? step.getId() : null);
-            return false;
-        }
-    }
-
-    @Override
-    public boolean recordViolationIfOverdueInNewTx(TicketStep step, LocalDateTime referenceTime) {
         if (step == null) {
             return false;
         }
@@ -134,6 +122,11 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
     }
 
     @Override
+    public boolean recordViolationIfOverdueInNewTx(TicketStep step, LocalDateTime referenceTime) {
+        return recordViolationIfOverdue(step, referenceTime);
+    }
+
+    @Override
     public void recordViolationOnStepCompletion(TicketStep step) {
         if (step == null || step.getDeadline() == null) {
             return;
@@ -143,7 +136,12 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
             return;
         }
         try {
-            executeInRequiresNew(() -> recordViolationInternal(step, completionTime, true));
+            executeInRequiresNew(() -> {
+                TicketStep managedStep = (step.getId() != null)
+                        ? ticketStepRepository.findById(step.getId()).orElse(step)
+                        : step;
+                return recordViolationInternal(managedStep, completionTime, true);
+            });
         } catch (DataIntegrityViolationException ex) {
             log.debug("Deadline violation already recorded concurrently on completion for stepId={}", step.getId());
         }

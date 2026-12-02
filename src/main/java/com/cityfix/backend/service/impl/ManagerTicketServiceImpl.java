@@ -1006,6 +1006,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 prevDeadline = newDeadline;
                 cascade = true;
             } else if (cascade && prevDeadline != null && isStepPendingOrActive(step)) {
+                if (staffDeadlineViolationService != null) {
+                    staffDeadlineViolationService.recordViolationIfOverdue(step, now);
+                }
                 int duration = (step.getStep() != null && step.getStep().getDuration() != null && step.getStep().getDuration() > 0)
                         ? step.getStep().getDuration()
                         : 0;
@@ -1064,6 +1067,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                     foundTarget = true;
                 }
             } else if (isStepPendingOrActive(s) && prevDeadline != null) {
+                if (staffDeadlineViolationService != null) {
+                    staffDeadlineViolationService.recordViolationIfOverdue(s, now);
+                }
                 int duration = (s.getStep() != null && s.getStep().getDuration() != null && s.getStep().getDuration() > 0)
                         ? s.getStep().getDuration()
                         : 0;

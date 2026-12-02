@@ -30,7 +30,12 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import com.cityfix.backend.model.dto.request.ReviewTicketRequest;
+import com.cityfix.backend.model.dto.request.StepDeadlineItem;
+import com.cityfix.backend.model.dto.request.UpdateTicketStepDeadlineRequest;
+import com.cityfix.backend.model.dto.request.UpdateTicketStepDeadlinesRequest;
 import com.cityfix.backend.model.dto.request.UpdateTicketStepDependenciesRequest;
+import com.cityfix.backend.model.dto.response.TicketStepResponse;
+import com.cityfix.backend.model.enums.AssignmentStatus;
 import java.time.LocalDateTime;
 import java.util.*;
 
@@ -78,6 +83,8 @@ class ManagerTicketServiceImplTest {
     private TicketWorkflowEngine ticketWorkflowEngine;
     @Mock
     private com.cityfix.backend.service.impl.ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
+    @Mock
+    private StaffDeadlineViolationService staffDeadlineViolationService;
     @Mock
     private SecurityContext securityContext;
 
@@ -2314,5 +2321,121 @@ class ManagerTicketServiceImplTest {
                 .isEqualTo(ErrorCode.FORBIDDEN);
 
         verify(ticketStepRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateTicketStepDeadline_recordsOldDeadlineForBothTargetAndCascadedStepBeforeOverwriting")
+    void updateTicketStepDeadline_recordsOldDeadlineForBothTargetAndCascadedStepBeforeOverwriting() {
+        mockCurrentUser(managerUser);
+        LocalDateTime oldDeadline1 = LocalDateTime.now().minusMinutes(10);
+        LocalDateTime oldDeadline2 = LocalDateTime.now().minusMinutes(5);
+        LocalDateTime newDeadline1 = LocalDateTime.now().plusHours(4);
+
+        Step masterStep1 = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 1").duration(2).build();
+        Step masterStep2 = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 2").duration(3).build();
+
+        TicketStep step1 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(masterStep1)
+                .assignee(staffUser)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .deadline(oldDeadline1)
+                .createdAt(LocalDateTime.now().minusHours(5))
+                .isDeleted(false)
+                .build();
+
+        TicketStep step2 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(masterStep2)
+                .assignee(staffUser)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .deadline(oldDeadline2)
+                .createdAt(LocalDateTime.now().minusHours(4))
+                .isDeleted(false)
+                .build();
+
+        when(ticketStepRepository.findById(step1.getId())).thenReturn(Optional.of(step1));
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketStepRepository.findByTicketTicketIdOrderByCreatedAtAsc(ticketId)).thenReturn(new ArrayList<>(List.of(step1, step2)));
+        when(ticketStepMapper.toTicketStepResponse(any(TicketStep.class))).thenReturn(TicketStepResponse.builder().id(step1.getId()).build());
+
+        Map<UUID, LocalDateTime> capturedDeadlinesAtCheckTime = new HashMap<>();
+        when(staffDeadlineViolationService.recordViolationIfOverdue(any(TicketStep.class), any(LocalDateTime.class)))
+                .thenAnswer(inv -> {
+                    TicketStep s = inv.getArgument(0);
+                    capturedDeadlinesAtCheckTime.put(s.getId(), s.getDeadline());
+                    return true;
+                });
+
+        UpdateTicketStepDeadlineRequest request = new UpdateTicketStepDeadlineRequest();
+        request.setDeadline(newDeadline1);
+
+        managerTicketService.updateTicketStepDeadline(step1.getId(), request);
+
+        assertThat(capturedDeadlinesAtCheckTime).containsEntry(step1.getId(), oldDeadline1);
+        assertThat(capturedDeadlinesAtCheckTime).containsEntry(step2.getId(), oldDeadline2);
+        assertThat(step1.getDeadline()).isEqualTo(newDeadline1);
+        assertThat(step2.getDeadline()).isEqualTo(newDeadline1.plusHours(3));
+    }
+
+    @Test
+    @DisplayName("updateTicketStepDeadlines_recordsOldDeadlineForBothRequestedAndCascadedStepBeforeOverwriting")
+    void updateTicketStepDeadlines_recordsOldDeadlineForBothRequestedAndCascadedStepBeforeOverwriting() {
+        mockCurrentUser(managerUser);
+        LocalDateTime oldDeadline1 = LocalDateTime.now().minusMinutes(10);
+        LocalDateTime oldDeadline2 = LocalDateTime.now().minusMinutes(5);
+        LocalDateTime newDeadline1 = LocalDateTime.now().plusHours(4);
+
+        Step masterStep1 = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 1").duration(2).build();
+        Step masterStep2 = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 2").duration(3).build();
+
+        TicketStep step1 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(masterStep1)
+                .assignee(staffUser)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .deadline(oldDeadline1)
+                .createdAt(LocalDateTime.now().minusHours(5))
+                .isDeleted(false)
+                .build();
+
+        TicketStep step2 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(masterStep2)
+                .assignee(staffUser)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .deadline(oldDeadline2)
+                .createdAt(LocalDateTime.now().minusHours(4))
+                .isDeleted(false)
+                .build();
+
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        when(ticketStepRepository.findByTicketTicketIdOrderByCreatedAtAsc(ticketId)).thenReturn(new ArrayList<>(List.of(step1, step2)));
+        when(ticketStepRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketStepMapper.toTicketStepResponseList(any())).thenReturn(List.of());
+
+        Map<UUID, LocalDateTime> capturedDeadlinesAtCheckTime = new HashMap<>();
+        when(staffDeadlineViolationService.recordViolationIfOverdue(any(TicketStep.class), any(LocalDateTime.class)))
+                .thenAnswer(inv -> {
+                    TicketStep s = inv.getArgument(0);
+                    capturedDeadlinesAtCheckTime.put(s.getId(), s.getDeadline());
+                    return true;
+                });
+
+        StepDeadlineItem item = new StepDeadlineItem();
+        item.setTicketStepId(step1.getId());
+        item.setDeadline(newDeadline1);
+        UpdateTicketStepDeadlinesRequest request = new UpdateTicketStepDeadlinesRequest(List.of(item));
+
+        managerTicketService.updateTicketStepDeadlines(ticketId, request);
+
+        assertThat(capturedDeadlinesAtCheckTime).containsEntry(step1.getId(), oldDeadline1);
+        assertThat(capturedDeadlinesAtCheckTime).containsEntry(step2.getId(), oldDeadline2);
+        assertThat(step1.getDeadline()).isEqualTo(newDeadline1);
+        assertThat(step2.getDeadline()).isEqualTo(newDeadline1.plusHours(3));
     }
 }
