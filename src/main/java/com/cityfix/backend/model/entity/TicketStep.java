@@ -51,6 +51,9 @@ public class TicketStep {
     @Column(name = "assignment_status", nullable = false, length = 20)
     private AssignmentStatus status = AssignmentStatus.ASSIGNED;
 
+    @Column(name = "step_number")
+    private Integer stepNumber;
+
     @ManyToMany(fetch = FetchType.LAZY)
     @JoinTable(
         name = "ticket_step_dependency",

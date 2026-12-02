@@ -198,7 +198,14 @@ public class TicketStepServiceImpl implements TicketStepService {
         if (steps == null || steps.isEmpty()) {
             steps = ticketStepRepository.findByTicketTicketId(ticketId);
         }
-        return ticketStepMapper.toTicketStepResponseList(steps);
+        List<TicketStep> sortedSteps = (steps != null ? steps : java.util.Collections.<TicketStep>emptyList())
+                .stream()
+                .filter(java.util.Objects::nonNull)
+                .sorted(java.util.Comparator.comparing(TicketStep::getStepNumber, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                        .thenComparing(TicketStep::getCreatedAt, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
+                        .thenComparing(TicketStep::getId, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
+                .toList();
+        return ticketStepMapper.toTicketStepResponseList(sortedSteps);
     }
 
     @Override

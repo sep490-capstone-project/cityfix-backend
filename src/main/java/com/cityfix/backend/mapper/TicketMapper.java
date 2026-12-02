@@ -56,9 +56,17 @@ public interface TicketMapper {
                 response.getSteps().stream()
                         .filter(java.util.Objects::nonNull)
                         .sorted(Comparator.comparing(
-                                com.cityfix.backend.model.dto.response.TicketStepResponse::getCreatedAt,
-                                Comparator.nullsLast(Comparator.naturalOrder())
-                        ))
+                                        com.cityfix.backend.model.dto.response.TicketStepResponse::getStepNumber,
+                                        Comparator.nullsLast(Comparator.naturalOrder())
+                                )
+                                .thenComparing(
+                                        com.cityfix.backend.model.dto.response.TicketStepResponse::getCreatedAt,
+                                        Comparator.nullsLast(Comparator.naturalOrder())
+                                )
+                                .thenComparing(
+                                        com.cityfix.backend.model.dto.response.TicketStepResponse::getId,
+                                        Comparator.nullsLast(Comparator.naturalOrder())
+                                ))
                         .toList()
         );
     }

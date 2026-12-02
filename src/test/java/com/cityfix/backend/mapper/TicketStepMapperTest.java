@@ -45,6 +45,7 @@ class TicketStepMapperTest {
                 .step(stepDef)
                 .assignee(assignee)
                 .status(AssignmentStatus.ASSIGNED)
+                .stepNumber(2)
                 .dependsOn(Set.of(dep1, dep2))
                 .build();
 
@@ -54,6 +55,7 @@ class TicketStepMapperTest {
         assertThat(response.getId()).isEqualTo(currentStepId);
         assertThat(response.getStepName()).isEqualTo("Bước khảo sát");
         assertThat(response.getAssigneeName()).isEqualTo("Nguyễn Văn Kỹ Thuật");
+        assertThat(response.getStepNumber()).isEqualTo(2);
         assertThat(response.getDependsOnStepIds()).containsExactlyInAnyOrder(step1Id, step2Id);
     }
 

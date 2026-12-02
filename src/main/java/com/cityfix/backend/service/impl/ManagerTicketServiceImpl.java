@@ -264,7 +264,8 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 List<TicketStep> allSteps = (ticket.getSteps() != null ? ticket.getSteps() : Collections.<TicketStep>emptyList())
                         .stream()
                         .filter(s -> s != null && !s.isDeleted())
-                        .sorted(Comparator.comparing(TicketStep::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .sorted(Comparator.comparing(TicketStep::getStepNumber, Comparator.nullsLast(Comparator.naturalOrder()))
+                                .thenComparing(TicketStep::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
                                 .thenComparing(TicketStep::getId, Comparator.nullsLast(Comparator.naturalOrder())))
                         .toList();
                 response.setSteps(ticketStepMapper.toTicketStepResponseList(allSteps));
@@ -716,8 +717,10 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
 
         LocalDateTime now = LocalDateTime.now();
 
-        // Pha 1: Tạo/Cập nhật các entity TicketStep để có ID thực tế
-        for (ReviewTicketRequest.StepAssignmentRequest stepReq : stepRequests) {
+        // Pha 1: Tạo/Cập nhật các entity TicketStep để có ID thực tế và tự động gán stepNumber theo thứ tự từ trên xuống (1, 2, 3...)
+        for (int i = 0; i < stepRequests.size(); i++) {
+            ReviewTicketRequest.StepAssignmentRequest stepReq = stepRequests.get(i);
+            int stepNumber = i + 1;
             Step step = stepMap.get(stepReq.getStepId());
             User assignee = assigneeMap.get(stepReq.getAssigneeId());
             LocalDateTime deadline = stepReq.getDeadline();
@@ -726,6 +729,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             if (ticketStep != null) {
                 ticketStep.setAssignee(assignee);
                 ticketStep.setStatus(AssignmentStatus.ASSIGNED);
+                ticketStep.setStepNumber(stepNumber);
                 ticketStep.setDeadline(deadline);
                 ticketStep.setNotes(stepReq.getNotes());
                 ticketStep.setUpdatedAt(now);
@@ -740,11 +744,13 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                             .step(step)
                             .assignee(assignee)
                             .status(AssignmentStatus.ASSIGNED)
+                            .stepNumber(stepNumber)
                             .deadline(deadline)
                             .notes(stepReq.getNotes())
                             .dependsOn(new HashSet<>())
                             .build();
                 } else {
+                    ticketStep.setStepNumber(stepNumber);
                     ticketStep.setDeadline(deadline);
                     ticketStep.setNotes(stepReq.getNotes());
                     if (ticketStep.getDependsOn() == null) {
@@ -1229,13 +1235,27 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 List<TicketStep> allSteps = (steps != null ? steps : Collections.<TicketStep>emptyList())
                         .stream()
                         .filter(s -> s != null && !s.isDeleted())
-                        .sorted(Comparator.comparing(TicketStep::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .sorted(Comparator.comparing(TicketStep::getStepNumber, Comparator.nullsLast(Comparator.naturalOrder()))
+                                .thenComparing(TicketStep::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
                                 .thenComparing(TicketStep::getId, Comparator.nullsLast(Comparator.naturalOrder())))
                         .toList();
                 response.setSteps(ticketStepMapper.toTicketStepResponseList(allSteps));
             }
             return response;
         });
+    }
+
+    private void validateStepPrerequisites(TicketStep targetStep) {
+        if (targetStep == null || targetStep.getDependsOn() == null || targetStep.getDependsOn().isEmpty()) {
+            return;
+        }
+        boolean prerequisitesResolved = targetStep.getDependsOn().stream()
+                .filter(dep -> dep != null && !dep.isDeleted() && dep.getStatus() != AssignmentStatus.CANCELLED)
+                .allMatch(dep -> dep.getStatus() == AssignmentStatus.RESOLVED
+                        || dep.getStatus() == AssignmentStatus.COMPLETED);
+        if (!prerequisitesResolved) {
+            throw new AppException(ErrorCode.STEP_PREREQUISITES_NOT_MET);
+        }
     }
 
     @Override
@@ -1262,6 +1282,8 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
         if (currentStatus == AssignmentStatus.CANCELLED || currentStatus == targetStatus) {
             throw new AppException(ErrorCode.INVALID_STATUS_TRANSITION);
         }
+
+        validateStepPrerequisites(step);
 
         String normalizedNote = (note != null && !note.isBlank()) ? note.trim() : null;
         if (normalizedNote != null && normalizedNote.length() > 1000) {
@@ -1366,8 +1388,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 }
             }
         } else if (targetStatus == AssignmentStatus.IN_PROGRESS) {
+            boolean isReopen = currentStatus == AssignmentStatus.RESOLVED || currentStatus == AssignmentStatus.COMPLETED;
             step.setStatus(AssignmentStatus.IN_PROGRESS);
-            if (step.getStartedAt() == null) {
+            if (isReopen || step.getStartedAt() == null) {
                 step.setStartedAt(now);
             }
             step.setCompletedAt(null);
@@ -1405,6 +1428,11 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                         ticketHistoryRepository.save(history);
                     }
                 }
+            }
+
+            if (isReopen && ticketWorkflowEngine != null) {
+                ticketWorkflowEngine.handleStepReopen(stepId, currentUser, normalizedNote);
+                step = ticketStepRepository.findById(stepId).orElse(step);
             }
         }
 

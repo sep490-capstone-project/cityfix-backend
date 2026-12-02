@@ -13,5 +13,7 @@ public interface ResolutionEvidenceRepository extends JpaRepository<ResolutionEv
     
     java.util.List<ResolutionEvidence> findByTicketStep_Id(UUID ticketStepId);
 
+    java.util.List<ResolutionEvidence> findByTicketStep_IdIn(java.util.Collection<UUID> ticketStepIds);
+
     java.util.List<ResolutionEvidence> findByTicketStep_Ticket_TicketId(UUID ticketId);
 }
