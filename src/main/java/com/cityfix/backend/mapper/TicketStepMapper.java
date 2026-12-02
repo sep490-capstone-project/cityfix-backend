@@ -20,6 +20,7 @@ public interface TicketStepMapper {
     @Mapping(target = "stepName", source = "step.stepName")
     @Mapping(target = "assigneeId", source = "assignee.userId")
     @Mapping(target = "assigneeName", source = "assignee.fullName")
+    @Mapping(target = "stepNumber", source = "stepNumber")
     @Mapping(target = "dependsOnStepIds", source = "dependsOn")
     TicketStepResponse toTicketStepResponse(TicketStep ticketStep);
 
@@ -41,6 +42,7 @@ public interface TicketStepMapper {
     @Mapping(target = "step", source = "step")
     @Mapping(target = "assignee", source = "assignee")
     @Mapping(target = "status", source = "status")
+    @Mapping(target = "stepNumber", ignore = true)
     @Mapping(target = "dependsOn", ignore = true)
     @Mapping(target = "dependentSteps", ignore = true)
     @Mapping(target = "startedAt", ignore = true)
@@ -62,6 +64,7 @@ public interface TicketStepMapper {
     @Mapping(target = "step", source = "step")
     @Mapping(target = "assignee", source = "assignee")
     @Mapping(target = "status", source = "status")
+    @Mapping(target = "stepNumber", ignore = true)
     @Mapping(target = "dependsOn", ignore = true)
     @Mapping(target = "dependentSteps", ignore = true)
     @Mapping(target = "startedAt", source = "startedAt")

@@ -113,7 +113,8 @@ public class AdminTicketServiceImpl implements AdminTicketService {
 
         List<TicketStep> validSteps = sourceSteps.stream()
                 .filter(s -> s != null && !s.isDeleted())
-                .sorted(Comparator.comparing(TicketStep::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                .sorted(Comparator.comparing(TicketStep::getStepNumber, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(TicketStep::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
                         .thenComparing(TicketStep::getId, Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
         List<TicketStepResponse> stepResponses = ticketStepMapper.toTicketStepResponseList(validSteps);

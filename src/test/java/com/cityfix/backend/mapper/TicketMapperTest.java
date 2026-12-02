@@ -277,6 +277,30 @@ class TicketMapperTest {
     }
 
     @Test
+    @DisplayName("toTicketResponse_mapsAndSortsStepsByStepNumberFirst")
+    void toTicketResponse_mapsAndSortsStepsByStepNumberFirst() {
+        java.time.LocalDateTime earlier = java.time.LocalDateTime.now().minusHours(2);
+        java.time.LocalDateTime later = java.time.LocalDateTime.now().minusHours(1);
+        TicketStep step2 = TicketStep.builder().id(UUID.randomUUID()).stepNumber(2).createdAt(earlier).build();
+        TicketStep step1 = TicketStep.builder().id(UUID.randomUUID()).stepNumber(1).createdAt(later).build();
+        ticket.setSteps(List.of(step2, step1));
+
+        com.cityfix.backend.model.dto.response.TicketStepResponse res2 =
+                com.cityfix.backend.model.dto.response.TicketStepResponse.builder().id(step2.getId()).stepNumber(2).createdAt(earlier).build();
+        com.cityfix.backend.model.dto.response.TicketStepResponse res1 =
+                com.cityfix.backend.model.dto.response.TicketStepResponse.builder().id(step1.getId()).stepNumber(1).createdAt(later).build();
+
+        when(ticketStepMapper.toTicketStepResponseList(ticket.getSteps())).thenReturn(List.of(res2, res1));
+
+        TicketResponse response = ticketMapper.toTicketResponse(ticket);
+
+        assertThat(response).isNotNull();
+        assertThat(response.getSteps()).hasSize(2);
+        assertThat(response.getSteps().get(0).getStepNumber()).isEqualTo(1);
+        assertThat(response.getSteps().get(1).getStepNumber()).isEqualTo(2);
+    }
+
+    @Test
     @DisplayName("toTicketResponse_withReportImages_mapsImageUrlsAndThumbnail")
     void toTicketResponse_withReportImages_mapsImageUrlsAndThumbnail() {
         com.cityfix.backend.model.entity.ReportImage img1 = com.cityfix.backend.model.entity.ReportImage.builder()

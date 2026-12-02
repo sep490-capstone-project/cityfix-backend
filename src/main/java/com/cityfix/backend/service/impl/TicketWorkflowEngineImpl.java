@@ -7,6 +7,7 @@ import com.cityfix.backend.model.entity.*;
 import com.cityfix.backend.model.enums.ActionType;
 import com.cityfix.backend.model.enums.AssignmentStatus;
 import com.cityfix.backend.model.enums.TicketStatus;
+import com.cityfix.backend.repository.ResolutionEvidenceRepository;
 import com.cityfix.backend.repository.TicketHistoryRepository;
 import com.cityfix.backend.repository.TicketRepository;
 import com.cityfix.backend.repository.TicketStepRepository;
@@ -16,15 +17,24 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.hibernate.Hibernate;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Queue;
+import java.util.Set;
 import java.util.UUID;
 
 @Slf4j
@@ -35,6 +45,7 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
     private final TicketRepository ticketRepository;
     private final TicketStepRepository ticketStepRepository;
     private final TicketHistoryRepository ticketHistoryRepository;
+    private final ResolutionEvidenceRepository resolutionEvidenceRepository;
     private final TicketHistoryMapper ticketHistoryMapper;
     private final com.cityfix.backend.service.NotificationService notificationService;
 
@@ -199,6 +210,170 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
             if (prevStatus != TicketStatus.IN_PROGRESS) {
                 notificationService.notifySosTicketStatusChanged(ticket, prevStatus, TicketStatus.IN_PROGRESS);
             }
+        }
+    }
+
+    @Override
+    @Transactional
+    public void handleStepReopen(UUID stepId, User actor, String reason) {
+        TicketStep reopenedStep = ticketStepRepository.findById(stepId)
+                .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
+
+        if (reopenedStep.getTicket() == null || reopenedStep.getTicket().getTicketId() == null) {
+            return;
+        }
+        UUID ticketId = reopenedStep.getTicket().getTicketId();
+
+        // Flush pending step changes before acquiring row lock and refreshing parent ticket
+        if (entityManager != null) {
+            entityManager.flush();
+        }
+
+        // Lock parent ticket row via Native SQL FOR UPDATE to serialize concurrent workflow updates
+        ticketRepository.lockTicketRowById(ticketId)
+                .orElseThrow(() -> new AppException(ErrorCode.TICKET_NOT_FOUND));
+
+        Ticket ticket = ticketRepository.findById(ticketId)
+                .orElseThrow(() -> new AppException(ErrorCode.TICKET_NOT_FOUND));
+
+        if (entityManager != null && entityManager.contains(ticket)) {
+            entityManager.refresh(ticket);
+        }
+
+        List<TicketStep> steps = fetchAllStepsForTicket(ticketId);
+
+        // Build reverse adjacency map: prerequisiteStepId -> active non-cancelled dependent steps
+        Map<UUID, List<TicketStep>> reverseGraph = new HashMap<>();
+        for (TicketStep s : steps) {
+            if (s == null || s.isDeleted() || s.getStatus() == AssignmentStatus.CANCELLED) {
+                continue;
+            }
+            if (s.getDependsOn() != null) {
+                for (TicketStep prereq : s.getDependsOn()) {
+                    if (prereq != null && prereq.getId() != null && !prereq.isDeleted()) {
+                        reverseGraph.computeIfAbsent(prereq.getId(), k -> new ArrayList<>()).add(s);
+                    }
+                }
+            }
+        }
+
+        // BFS to collect all direct and transitive downstream dependent steps
+        Queue<UUID> queue = new ArrayDeque<>();
+        Set<UUID> visited = new HashSet<>();
+        queue.add(reopenedStep.getId());
+        visited.add(reopenedStep.getId());
+
+        List<TicketStep> stepsToRevert = new ArrayList<>();
+        while (!queue.isEmpty()) {
+            UUID currentId = queue.poll();
+            List<TicketStep> dependents = reverseGraph.getOrDefault(currentId, Collections.emptyList());
+            for (TicketStep dependent : dependents) {
+                if (dependent.getId() == null || !visited.add(dependent.getId())) {
+                    continue;
+                }
+                if (dependent.getStatus() != AssignmentStatus.ASSIGNED) {
+                    stepsToRevert.add(dependent);
+                }
+                queue.add(dependent.getId());
+            }
+        }
+
+        // Clear old ResolutionEvidence (both imageUrl and resolutionNote) for reopenedStep and all reverted dependent steps
+        Set<UUID> stepIdsToClearEvidence = new LinkedHashSet<>();
+        stepIdsToClearEvidence.add(reopenedStep.getId());
+        for (TicketStep dep : stepsToRevert) {
+            if (dep.getId() != null) {
+                stepIdsToClearEvidence.add(dep.getId());
+            }
+        }
+
+        if (resolutionEvidenceRepository != null && !stepIdsToClearEvidence.isEmpty()) {
+            List<ResolutionEvidence> oldEvidences = resolutionEvidenceRepository.findByTicketStep_IdIn(stepIdsToClearEvidence);
+            if (oldEvidences != null && !oldEvidences.isEmpty()) {
+                resolutionEvidenceRepository.deleteAll(oldEvidences);
+            }
+        }
+
+        clearLoadedEvidences(reopenedStep);
+        for (TicketStep s : steps) {
+            if (s != null && s.getId() != null && stepIdsToClearEvidence.contains(s.getId())) {
+                clearLoadedEvidences(s);
+            }
+        }
+
+        if (stepsToRevert.isEmpty()) {
+            return;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        User historyActor = actor != null
+                ? actor
+                : (reopenedStep.getAssignee() != null ? reopenedStep.getAssignee() : ticket.getUser());
+        String reopenedStepName = (reopenedStep.getStep() != null && reopenedStep.getStep().getStepName() != null)
+                ? reopenedStep.getStep().getStepName()
+                : String.valueOf(reopenedStep.getId());
+        String reasonSuffix = (reason != null && !reason.isBlank())
+                ? " Lý do: " + reason.trim()
+                : "";
+
+        for (TicketStep dependentStep : stepsToRevert) {
+            AssignmentStatus prevStatus = dependentStep.getStatus();
+            dependentStep.setStatus(AssignmentStatus.ASSIGNED);
+            dependentStep.setStartedAt(null);
+            dependentStep.setCompletedAt(null);
+            dependentStep.setUpdatedAt(now);
+            // Giữ nguyên dependentStep.notes (hướng dẫn của Manager)
+            ticketStepRepository.save(dependentStep);
+
+            String dependentStepName = (dependentStep.getStep() != null && dependentStep.getStep().getStepName() != null)
+                    ? dependentStep.getStep().getStepName()
+                    : String.valueOf(dependentStep.getId());
+
+            if (ticketHistoryMapper != null && ticketHistoryRepository != null) {
+                TicketHistory history = ticketHistoryMapper.toTicketHistory(
+                        ticket,
+                        historyActor,
+                        ActionType.ASSIGNED,
+                        TicketStatus.IN_PROGRESS,
+                        TicketStatus.IN_PROGRESS,
+                        "Do bước tiên quyết '" + reopenedStepName + "' được yêu cầu làm lại, bước '" + dependentStepName
+                                + "' đã tự động chuyển từ " + prevStatus + " về Đã phân công (ASSIGNED) chờ xử lý lại."
+                                + reasonSuffix
+                );
+                if (history != null) {
+                    ticketHistoryRepository.save(history);
+                }
+            }
+
+            if (dependentStep.getAssignee() != null && notificationService != null) {
+                String title = "Bước xử lý chuyển về trạng thái chờ (ASSIGNED)";
+                String content = "Bước '" + dependentStepName
+                        + "' đã tự động chuyển về trạng thái Đã phân công (ASSIGNED) do bước tiên quyết '"
+                        + reopenedStepName
+                        + "' được quản lý yêu cầu làm lại. Vui lòng chờ bước tiên quyết hoàn thành trước khi thực hiện lại."
+                        + reasonSuffix;
+                notificationService.createAndSendNotification(ticket, List.of(dependentStep.getAssignee()), title, content);
+            }
+
+            log.info("Ticket {} - Step {} reopened. Reverted dependent step {} from {} to ASSIGNED.",
+                    ticketId, reopenedStep.getId(), dependentStep.getId(), prevStatus);
+        }
+    }
+
+    private List<TicketStep> fetchAllStepsForTicket(UUID ticketId) {
+        List<TicketStep> steps = ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(ticketId);
+        if (steps == null || steps.isEmpty()) {
+            steps = ticketStepRepository.findByTicket_TicketId(ticketId);
+        }
+        if (steps == null || steps.isEmpty()) {
+            steps = ticketStepRepository.findByTicketTicketId(ticketId);
+        }
+        return steps != null ? steps : Collections.emptyList();
+    }
+
+    private void clearLoadedEvidences(TicketStep step) {
+        if (step != null && step.getEvidences() != null && Hibernate.isInitialized(step.getEvidences())) {
+            step.getEvidences().clear();
         }
     }
 }
