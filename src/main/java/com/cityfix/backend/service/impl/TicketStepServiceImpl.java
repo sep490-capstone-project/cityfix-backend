@@ -55,6 +55,7 @@ public class TicketStepServiceImpl implements TicketStepService {
     private final com.cityfix.backend.service.TicketWorkflowEngine ticketWorkflowEngine;
     private final com.cityfix.backend.service.NotificationService notificationService;
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
+    private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
 
     private User getCurrentUser() {
         String email = SecurityUtils.getCurrentUserEmail();
@@ -91,6 +92,19 @@ public class TicketStepServiceImpl implements TicketStepService {
         }
     }
 
+    private void validateStepNotOverdue(TicketStep step) {
+        if (step == null || step.getDeadline() == null) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (now.isAfter(step.getDeadline())) {
+            if (staffDeadlineViolationService != null) {
+                staffDeadlineViolationService.recordViolationIfOverdueInNewTx(step, now);
+            }
+            throw new AppException(ErrorCode.STEP_DEADLINE_EXCEEDED);
+        }
+    }
+
     @Override
     @Transactional
     public TicketStepResponse updateTicketStepStatus(UUID stepId, AssignmentStatus status) {
@@ -124,6 +138,7 @@ public class TicketStepServiceImpl implements TicketStepService {
         }
 
         validateStepPrerequisites(step);
+        validateStepNotOverdue(step);
 
         if (status == AssignmentStatus.RESOLVED) {
             if (!resolutionEvidenceRepository.existsByTicketStep_Id(stepId)) {
@@ -263,6 +278,7 @@ public class TicketStepServiceImpl implements TicketStepService {
         }
 
         validateStepPrerequisites(step);
+        validateStepNotOverdue(step);
 
         List<ImageUploadResponse> uploadResponses = ticketService.uploadImage(files, "cityfix/evidences");
 

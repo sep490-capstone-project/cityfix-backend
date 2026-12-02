@@ -616,4 +616,39 @@ class TicketStepServiceImplTest {
 
         verify(resolutionEvidenceRepository, never()).saveAll(any());
     }
+
+    @Test
+    @DisplayName("uploadEvidences_whenStepDeadlineExceeded_throwsStepDeadlineExceeded")
+    void uploadEvidences_whenStepDeadlineExceeded_throwsStepDeadlineExceeded() {
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        step.setDeadline(java.time.LocalDateTime.now().minusMinutes(1));
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
+
+        org.springframework.web.multipart.MultipartFile file = mock(org.springframework.web.multipart.MultipartFile.class);
+
+        assertThatThrownBy(() -> ticketStepService.uploadEvidences(stepId, List.of(file), "Note"))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.STEP_DEADLINE_EXCEEDED);
+
+        verify(ticketService, never()).uploadImage(any(), any());
+        verify(resolutionEvidenceRepository, never()).saveAll(any());
+    }
+
+    @Test
+    @DisplayName("updateTicketStepStatus_whenStepDeadlineExceeded_throwsStepDeadlineExceeded")
+    void updateTicketStepStatus_whenStepDeadlineExceeded_throwsStepDeadlineExceeded() {
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        step.setDeadline(java.time.LocalDateTime.now().minusMinutes(1));
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
+
+        assertThatThrownBy(() -> ticketStepService.updateTicketStepStatus(stepId, AssignmentStatus.RESOLVED))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.STEP_DEADLINE_EXCEEDED);
+
+        verify(ticketStepRepository, never()).save(any());
+    }
 }

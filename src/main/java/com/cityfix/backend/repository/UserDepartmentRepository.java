@@ -42,6 +42,13 @@ public interface UserDepartmentRepository extends JpaRepository<UserDepartment, 
         return findStaffByDepartmentIdAndStatus(departmentId, UserStatus.ACTIVE);
     }
 
+    @Query("SELECT DISTINCT ud.user FROM UserDepartment ud JOIN ud.user u JOIN u.userProfile up JOIN up.role r WHERE ud.department.departmentId IN :departmentIds AND ud.department.isDeleted = false AND UPPER(r.roleName) = 'STAFF' AND u.status = :status AND u.isDeleted = false")
+    List<User> findStaffByDepartmentIdsAndStatus(@Param("departmentIds") Collection<UUID> departmentIds, @Param("status") UserStatus status);
+
+    default List<User> findActiveStaffByDepartmentIds(Collection<UUID> departmentIds) {
+        return findStaffByDepartmentIdsAndStatus(departmentIds, UserStatus.ACTIVE);
+    }
+
     @Query("SELECT DISTINCT ud.user.userId FROM UserDepartment ud WHERE ud.user.userId IN :userIds AND ud.department.isDeleted = false")
     Set<UUID> findUserIdsWithDepartment(@Param("userIds") Collection<UUID> userIds);
 

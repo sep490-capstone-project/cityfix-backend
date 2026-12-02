@@ -570,4 +570,48 @@ public class StaffTicketServiceTest {
 
         verify(resolutionEvidenceRepository, never()).saveAll(any());
     }
+
+    @Test
+    @DisplayName("submitEvidence_whenStepDeadlineExceeded_throwsStepDeadlineExceeded")
+    void submitEvidence_whenStepDeadlineExceeded_throwsStepDeadlineExceeded() {
+        setupSecurityContext();
+        setupActiveAssignment();
+        TicketStep targetStep = ticket.getSteps().get(0);
+        targetStep.setStatus(AssignmentStatus.IN_PROGRESS);
+        targetStep.setDeadline(java.time.LocalDateTime.now().minusMinutes(5));
+
+        MultipartFile file = mock(MultipartFile.class);
+        when(ticketStepRepository.findById(targetStep.getId())).thenReturn(Optional.of(targetStep));
+
+        assertThatThrownBy(() -> staffTicketService.submitEvidence(targetStep.getId(), List.of(file), "Note"))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.STEP_DEADLINE_EXCEEDED);
+
+        verify(ticketService, never()).uploadImage(any(), any());
+        verify(resolutionEvidenceRepository, never()).saveAll(any());
+    }
+
+    @Test
+    @DisplayName("updateTicketStatus_whenStepDeadlineExceededForStaff_throwsStepDeadlineExceeded")
+    void updateTicketStatus_whenStepDeadlineExceededForStaff_throwsStepDeadlineExceeded() {
+        setupSecurityContext();
+        setupActiveAssignment();
+        TicketStep targetStep = ticket.getSteps().get(0);
+        targetStep.setStatus(AssignmentStatus.IN_PROGRESS);
+        targetStep.setDeadline(java.time.LocalDateTime.now().minusMinutes(5));
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
+
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+
+        UpdateStaffTicketStatusRequest request = new UpdateStaffTicketStatusRequest();
+        request.setStepId(targetStep.getId());
+
+        assertThatThrownBy(() -> staffTicketService.updateTicketStatus(ticketId, TicketStatus.RESOLVED, request))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.STEP_DEADLINE_EXCEEDED);
+
+        verify(ticketStepRepository, never()).save(any());
+    }
 }
