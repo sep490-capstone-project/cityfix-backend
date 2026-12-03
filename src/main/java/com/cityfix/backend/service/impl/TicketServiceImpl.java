@@ -1,5 +1,6 @@
 package com.cityfix.backend.service.impl;
 
+import com.cityfix.backend.config.LocationProperties;
 import com.cityfix.backend.exception.AppException;
 import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.mapper.ImageMapper;
@@ -36,6 +37,7 @@ import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.Point;
 import org.locationtech.jts.geom.PrecisionModel;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -45,6 +47,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
+import com.cityfix.backend.util.GeoUtils;
 import com.cityfix.backend.util.SecurityUtils;
 
 import java.io.IOException;
@@ -83,6 +86,8 @@ public class TicketServiceImpl implements TicketService {
     private final SimpMessagingTemplate messagingTemplate;
     private final NotificationService notificationService;
     private final ApplicationEventPublisher eventPublisher;
+    private final UserTemporaryAddressRepository userTemporaryAddressRepository;
+    private final LocationProperties locationProperties;
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
 
@@ -819,47 +824,11 @@ public class TicketServiceImpl implements TicketService {
         return tickets.map(ticketMapper::toTicketResponse);
     }
 
-    private record WardLocationFilter(String rawWard, String wardPattern, String province) {}
-
-    private Optional<WardLocationFilter> resolveCurrentUserWardFilter(User currentUser) {
-        if (currentUser == null || currentUser.getWard() == null || currentUser.getWard().isBlank()) {
+    private Optional<GeoUtils.WardLocationFilter> resolveCurrentUserWardFilter(User currentUser) {
+        if (currentUser == null) {
             return Optional.empty();
         }
-
-        String rawWard = currentUser.getWard().trim();
-        String numericPrefix;
-        if (rawWard.matches("(?iu)^xã\\s+.*")) {
-            numericPrefix = "Xã ";
-        } else if (rawWard.matches("(?iu)^(thị\\s+trấn|tt\\.)\\s*.*")) {
-            numericPrefix = "Thị trấn ";
-        } else {
-            numericPrefix = "Phường ";
-        }
-
-        String coreWard = rawWard
-                .replaceFirst("^(?iu)(Phường|Xã|Thị\\s+trấn|TT\\.|P\\.)\\s*", "")
-                .trim();
-
-        if (coreWard.isEmpty()) {
-            return Optional.empty();
-        }
-
-        // Nếu phần tên lõi chỉ là số (VD: "1", "2", "10"), giữ đúng tiền tố hành chính gốc (Phường/Xã/Thị trấn) để tránh bắt nhầm số nhà
-        String wardPattern = coreWard.matches("^\\d+$")
-                ? numericPrefix + coreWard
-                : coreWard;
-
-        String province = "";
-        if (currentUser.getProvince() != null && !currentUser.getProvince().isBlank()) {
-            province = currentUser.getProvince().trim()
-                    .replaceFirst("^(?iu)(thành phố|tp\\.|tp|tỉnh)\\s*", "")
-                    .trim();
-            if ("HCM".equalsIgnoreCase(province) || "TPHCM".equalsIgnoreCase(province)) {
-                province = "Hồ Chí Minh";
-            }
-        }
-
-        return Optional.of(new WardLocationFilter(rawWard, wardPattern, province));
+        return GeoUtils.buildWardLocationFilter(currentUser.getWard(), currentUser.getProvince());
     }
 
     @Override
@@ -867,22 +836,94 @@ public class TicketServiceImpl implements TicketService {
     public Page<TicketResponse> getLifeThreateningTicketsInSameWard(Pageable pageable) {
         User currentUser = getCurrentUser();
 
-        Optional<WardLocationFilter> filterOpt = resolveCurrentUserWardFilter(currentUser);
-        if (filterOpt.isEmpty()) {
-            return Page.empty(pageable);
-        }
-
-        WardLocationFilter filter = filterOpt.get();
+        Optional<GeoUtils.WardLocationFilter> homeFilterOpt = resolveCurrentUserWardFilter(currentUser);
         List<TicketStatus> targetStatuses = List.of(
                 TicketStatus.ASSIGNED,
                 TicketStatus.IN_PROGRESS,
                 TicketStatus.RESOLVED
         );
 
-        Page<Ticket> tickets = ticketRepository.findLifeThreateningTicketsByWard(
-                filter.rawWard(), filter.wardPattern(), filter.province(), targetStatuses, pageable
+        long ttlHours = locationProperties != null ? locationProperties.getTemporaryTtlHours() : 4L;
+        double radiusMeters = locationProperties != null ? locationProperties.getSosRadiusMeters() : 1000.0;
+        LocalDateTime cutoffTime = LocalDateTime.now().minusHours(ttlHours);
+
+        Optional<UserTemporaryAddress> activeTempOpt = (userTemporaryAddressRepository != null && currentUser.getUserId() != null)
+                ? userTemporaryAddressRepository.findActiveByUserId(currentUser.getUserId(), cutoffTime)
+                : Optional.empty();
+
+        // Fallback an toàn: nếu chưa có vị trí tạm thời hoặc đã quá hạn TTL -> lọc theo user_address như cũ
+        if (activeTempOpt.isEmpty()) {
+            if (homeFilterOpt.isEmpty()) {
+                return Page.empty(pageable);
+            }
+            GeoUtils.WardLocationFilter filter = homeFilterOpt.get();
+            Page<Ticket> tickets = ticketRepository.findLifeThreateningTicketsByWard(
+                    filter.rawWard(), filter.wardPattern(), filter.province(), targetStatuses, pageable
+            );
+            return tickets.map(ticketMapper::toTicketResponse);
+        }
+
+        UserTemporaryAddress tempAddress = activeTempOpt.get();
+        Optional<GeoUtils.WardLocationFilter> tempFilterOpt = GeoUtils.buildWardLocationFilter(
+                tempAddress.getWard(), tempAddress.getProvince()
         );
-        return tickets.map(ticketMapper::toTicketResponse);
+
+        boolean hasHomeWard = homeFilterOpt.isPresent();
+        String homeWardPattern = hasHomeWard ? homeFilterOpt.get().wardPattern() : "";
+        List<String> homeWardCandidates = hasHomeWard
+                ? GeoUtils.buildWardMatchCandidates(homeFilterOpt.get())
+                : List.of("__NONE__");
+        String homeProvince = hasHomeWard ? homeFilterOpt.get().province() : "";
+
+        boolean hasTempWard = tempFilterOpt.isPresent();
+        String tempWardPattern = hasTempWard ? tempFilterOpt.get().wardPattern() : "";
+        List<String> tempWardCandidates = hasTempWard
+                ? GeoUtils.buildWardMatchCandidates(tempFilterOpt.get())
+                : List.of("__NONE__");
+        String tempProvince = hasTempWard ? tempFilterOpt.get().province() : "";
+
+        boolean hasTempCoords = tempAddress.getLatitude() != null && tempAddress.getLongitude() != null;
+        double tempLat = hasTempCoords ? tempAddress.getLatitude() : 0.0;
+        double tempLng = hasTempCoords ? tempAddress.getLongitude() : 0.0;
+
+        if (!hasHomeWard && !hasTempWard && !hasTempCoords) {
+            return Page.empty(pageable);
+        }
+
+        List<String> statusNames = targetStatuses.stream().map(Enum::name).toList();
+        Page<UUID> ticketIdPage = ticketRepository.findLifeThreateningTicketIdsByHomeOrTempLocation(
+                hasHomeWard,
+                homeWardPattern,
+                homeWardCandidates,
+                homeProvince,
+                hasTempWard,
+                tempWardPattern,
+                tempWardCandidates,
+                tempProvince,
+                hasTempCoords,
+                tempLat,
+                tempLng,
+                radiusMeters,
+                statusNames,
+                pageable
+        );
+
+        if (ticketIdPage == null || ticketIdPage.isEmpty()) {
+            return Page.empty(pageable);
+        }
+
+        List<UUID> orderedIds = ticketIdPage.getContent();
+        List<Ticket> fetchedTickets = ticketRepository.findAllWithSubCategoriesByTicketIdIn(orderedIds);
+        Map<UUID, Ticket> ticketMap = fetchedTickets.stream()
+                .collect(Collectors.toMap(Ticket::getTicketId, t -> t, (a, b) -> a));
+
+        List<TicketResponse> orderedResponses = orderedIds.stream()
+                .map(ticketMap::get)
+                .filter(Objects::nonNull)
+                .map(ticketMapper::toTicketResponse)
+                .toList();
+
+        return new PageImpl<>(orderedResponses, pageable, ticketIdPage.getTotalElements());
     }
 
     @Override
@@ -890,12 +931,12 @@ public class TicketServiceImpl implements TicketService {
     public List<TicketResponse> getTopUpvotedTicketsInSameWard() {
         User currentUser = getCurrentUser();
 
-        Optional<WardLocationFilter> filterOpt = resolveCurrentUserWardFilter(currentUser);
+        Optional<GeoUtils.WardLocationFilter> filterOpt = resolveCurrentUserWardFilter(currentUser);
         if (filterOpt.isEmpty()) {
             return Collections.emptyList();
         }
 
-        WardLocationFilter filter = filterOpt.get();
+        GeoUtils.WardLocationFilter filter = filterOpt.get();
         List<TicketStatus> targetStatuses = List.of(
                 TicketStatus.ASSIGNED,
                 TicketStatus.IN_PROGRESS

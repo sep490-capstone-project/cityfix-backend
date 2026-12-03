@@ -65,6 +65,12 @@ class TicketServiceTest {
     private UserDepartmentRepository userDepartmentRepository;
 
     @Mock
+    private UserTemporaryAddressRepository userTemporaryAddressRepository;
+
+    @Mock
+    private com.cityfix.backend.config.LocationProperties locationProperties;
+
+    @Mock
     private com.cityfix.backend.repository.TicketSubCategoryRepository ticketSubCategoryRepository;
 
     @Mock
@@ -2752,6 +2758,83 @@ class TicketServiceTest {
                 .isEqualTo(ErrorCode.UNAUTHENTICATED);
 
         verify(ticketRepository, never()).findTopUpvotedTicketIdsByWard(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("getLifeThreateningTicketsInSameWard_withActiveTempLocation_queriesHomeTempAnd1KmRadius")
+    void getLifeThreateningTicketsInSameWard_withActiveTempLocation_queriesHomeTempAnd1KmRadius() {
+        mockUser.setProvince("Thành phố Hồ Chí Minh");
+        mockUser.setWard("Phường Bến Nghé");
+
+        UserTemporaryAddress tempAddress = UserTemporaryAddress.builder()
+                .userId(mockUser.getUserId())
+                .latitude(10.7800)
+                .longitude(106.7000)
+                .province("Thành phố Hồ Chí Minh")
+                .ward("Đặc khu Côn Đảo")
+                .updatedAt(LocalDateTime.now().minusMinutes(10))
+                .build();
+
+        when(locationProperties.getTemporaryTtlHours()).thenReturn(4L);
+        when(locationProperties.getSosRadiusMeters()).thenReturn(1000.0);
+        when(userTemporaryAddressRepository.findActiveByUserId(eq(mockUser.getUserId()), any(LocalDateTime.class)))
+                .thenReturn(Optional.of(tempAddress));
+
+        UUID ticketId = UUID.randomUUID();
+        Ticket sosTicket = Ticket.builder()
+                .ticketId(ticketId)
+                .status(TicketStatus.IN_PROGRESS)
+                .isLifeThreatening(true)
+                .build();
+        TicketResponse mappedResp = TicketResponse.builder().id(ticketId).build();
+
+        org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(0, 10);
+        org.springframework.data.domain.Page<UUID> idPage = new org.springframework.data.domain.PageImpl<>(
+                List.of(ticketId), pageable, 1
+        );
+
+        when(ticketRepository.findLifeThreateningTicketIdsByHomeOrTempLocation(
+                eq(true), eq("Bến Nghé"), anyCollection(), eq("Hồ Chí Minh"),
+                eq(true), eq("Côn Đảo"), anyCollection(), eq("Hồ Chí Minh"),
+                eq(true), eq(10.7800), eq(106.7000), eq(1000.0),
+                eq(List.of("ASSIGNED", "IN_PROGRESS", "RESOLVED")), eq(pageable)
+        )).thenReturn(idPage);
+        when(ticketRepository.findAllWithSubCategoriesByTicketIdIn(List.of(ticketId)))
+                .thenReturn(List.of(sosTicket));
+        when(ticketMapper.toTicketResponse(sosTicket)).thenReturn(mappedResp);
+
+        org.springframework.data.domain.Page<TicketResponse> result = ticketService.getLifeThreateningTicketsInSameWard(pageable);
+
+        assertThat(result.getTotalElements()).isEqualTo(1);
+        assertThat(result.getContent().get(0).getId()).isEqualTo(ticketId);
+        verify(ticketRepository, never()).findLifeThreateningTicketsByWard(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    @DisplayName("getLifeThreateningTicketsInSameWard_withoutActiveTempLocation_fallsBackToHomeWard")
+    void getLifeThreateningTicketsInSameWard_withoutActiveTempLocation_fallsBackToHomeWard() {
+        mockUser.setProvince("TP.HCM");
+        mockUser.setWard("Phường Bến Nghé");
+
+        when(locationProperties.getTemporaryTtlHours()).thenReturn(4L);
+        when(userTemporaryAddressRepository.findActiveByUserId(eq(mockUser.getUserId()), any(LocalDateTime.class)))
+                .thenReturn(Optional.empty());
+
+        org.springframework.data.domain.Pageable pageable = org.springframework.data.domain.PageRequest.of(0, 10);
+        when(ticketRepository.findLifeThreateningTicketsByWard(
+                eq("Phường Bến Nghé"), eq("Bến Nghé"), eq("Hồ Chí Minh"),
+                eq(List.of(TicketStatus.ASSIGNED, TicketStatus.IN_PROGRESS, TicketStatus.RESOLVED)),
+                eq(pageable)
+        )).thenReturn(org.springframework.data.domain.Page.empty(pageable));
+
+        org.springframework.data.domain.Page<TicketResponse> result = ticketService.getLifeThreateningTicketsInSameWard(pageable);
+
+        assertThat(result).isEmpty();
+        verify(ticketRepository, times(1)).findLifeThreateningTicketsByWard(
+                eq("Phường Bến Nghé"), eq("Bến Nghé"), eq("Hồ Chí Minh"),
+                eq(List.of(TicketStatus.ASSIGNED, TicketStatus.IN_PROGRESS, TicketStatus.RESOLVED)),
+                eq(pageable)
+        );
     }
 }
 

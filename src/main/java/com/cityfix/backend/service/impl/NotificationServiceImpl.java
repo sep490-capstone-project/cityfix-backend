@@ -1,5 +1,7 @@
 package com.cityfix.backend.service.impl;
 
+import com.cityfix.backend.config.LocationProperties;
+import com.cityfix.backend.event.SosTicketStatusChangedEvent;
 import com.cityfix.backend.exception.AppException;
 import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.mapper.NotificationMapper;
@@ -27,9 +29,11 @@ import com.cityfix.backend.repository.UserNotificationRepository;
 import com.cityfix.backend.repository.UserRepository;
 import com.cityfix.backend.service.LocationService;
 import com.cityfix.backend.service.NotificationService;
+import com.cityfix.backend.util.GeoUtils;
 import com.cityfix.backend.util.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -80,6 +84,8 @@ public class NotificationServiceImpl implements NotificationService {
     private final TicketStepRepository ticketStepRepository;
     private final TicketRepository ticketRepository;
     private final LocationService locationService;
+    private final LocationProperties locationProperties;
+    private final ApplicationEventPublisher eventPublisher;
 
     private User getCurrentUser() {
         Object principal = SecurityContextHolder.getContext().getAuthentication() != null
@@ -586,7 +592,7 @@ public class NotificationServiceImpl implements NotificationService {
     @Override
     @Transactional
     public void notifySosTicketStatusChanged(Ticket ticket, TicketStatus prevStatus, TicketStatus newStatus) {
-        if (ticket == null || !Boolean.TRUE.equals(ticket.getIsLifeThreatening())) {
+        if (ticket == null || ticket.getTicketId() == null || !Boolean.TRUE.equals(ticket.getIsLifeThreatening())) {
             return;
         }
         if (newStatus == null || !SOS_NOTIFY_STATUSES.contains(newStatus)) {
@@ -596,53 +602,83 @@ public class NotificationServiceImpl implements NotificationService {
             return;
         }
 
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new SosTicketStatusChangedEvent(ticket.getTicketId(), prevStatus, newStatus));
+        } else {
+            processSosTicketStatusChangedInternal(ticket, prevStatus, newStatus);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void processSosTicketStatusChanged(UUID ticketId, TicketStatus prevStatus, TicketStatus newStatus) {
+        if (ticketId == null || newStatus == null || !SOS_NOTIFY_STATUSES.contains(newStatus) || prevStatus == newStatus) {
+            return;
+        }
+        Ticket ticket = ticketRepository.findById(ticketId).orElse(null);
+        if (ticket == null || !Boolean.TRUE.equals(ticket.getIsLifeThreatening())) {
+            return;
+        }
+        processSosTicketStatusChangedInternal(ticket, prevStatus, newStatus);
+    }
+
+    private void processSosTicketStatusChangedInternal(Ticket ticket, TicketStatus prevStatus, TicketStatus newStatus) {
+        boolean hasCoordinates = ticket.getLocation() != null;
+        double sosLat = hasCoordinates ? ticket.getLocation().getY() : 0.0;
+        double sosLng = hasCoordinates ? ticket.getLocation().getX() : 0.0;
+
         LocationBoundary boundary = null;
-        if (ticket.getLocation() != null && locationService != null) {
-            boundary = locationService.getBoundaryFromCoordinates(
-                    ticket.getLocation().getY(),
-                    ticket.getLocation().getX()
-            );
+        if (hasCoordinates && locationService != null) {
+            boundary = locationService.getBoundaryFromCoordinates(sosLat, sosLng);
         }
 
         String ticketAddress = (ticket.getAddress() != null && !ticket.getAddress().isBlank())
                 ? ticket.getAddress().trim()
                 : null;
-        boolean hasBoundaryWard = boundary != null && boundary.getWard() != null && !boundary.getWard().isBlank();
 
-        if (ticketAddress == null && !hasBoundaryWard) {
-            log.warn("Cannot resolve ward for SOS notification: both address and GPS boundary are empty. ticketId={}",
-                    ticket.getTicketId());
+        Optional<GeoUtils.WardLocationFilter> wardFilterOpt = Optional.empty();
+        if (boundary != null && boundary.getWard() != null && !boundary.getWard().isBlank()) {
+            wardFilterOpt = GeoUtils.buildWardLocationFilter(boundary.getWard(), boundary.getProvince());
+        }
+        if (wardFilterOpt.isEmpty() && ticketAddress != null) {
+            wardFilterOpt = GeoUtils.extractWardFilterFromAddress(ticketAddress);
+        }
+
+        boolean hasWard = wardFilterOpt.isPresent();
+        if (!hasWard && !hasCoordinates) {
+            log.warn("Cannot resolve ward or GPS coordinates for SOS notification. ticketId={}", ticket.getTicketId());
             return;
         }
 
-        List<User> activeResidents = userRepository.findActiveResidentsWithWard();
-        if (activeResidents == null || activeResidents.isEmpty()) {
-            return;
-        }
+        List<String> wardCandidates = hasWard
+                ? GeoUtils.buildWardMatchCandidates(wardFilterOpt.get())
+                : List.of("__NONE__");
+        String province = hasWard ? wardFilterOpt.get().province() : "";
 
-        List<User> matchingResidents = new ArrayList<>();
-        Set<UUID> addedIds = new HashSet<>();
-        for (User resident : activeResidents) {
-            if (!isEligibleRecipient(resident, null)) {
-                continue;
-            }
-            if (resident.getRole() != null && resident.getRole().getRoleName() != null
-                    && !"RESIDENT".equalsIgnoreCase(resident.getRole().getRoleName())) {
-                continue;
-            }
-            if (isResidentInSameWardAsTicket(resident, ticketAddress, boundary) && addedIds.add(resident.getUserId())) {
-                matchingResidents.add(resident);
-            }
-        }
+        long ttlHours = locationProperties != null ? locationProperties.getTemporaryTtlHours() : 4L;
+        double radiusMeters = locationProperties != null ? locationProperties.getSosRadiusMeters() : 1000.0;
+        LocalDateTime cutoffTime = LocalDateTime.now().minusHours(ttlHours);
 
-        if (matchingResidents.isEmpty()) {
-            log.info("No active RESIDENT users matched ward for SOS ticketId={}, status={}", ticket.getTicketId(), newStatus);
+        // Lớp 1: Native UNION query khử trùng user_id trên 3 nhánh (user_address, user_temporary_address cùng phường, bán kính 1km)
+        List<UUID> targetUserIds = userRepository.findSosTargetResidentIds(
+                hasWard,
+                wardCandidates,
+                province,
+                hasCoordinates,
+                sosLat,
+                sosLng,
+                radiusMeters,
+                cutoffTime
+        );
+
+        if (targetUserIds == null || targetUserIds.isEmpty()) {
+            log.info("No active RESIDENT users matched SOS area for ticketId={}, status={}", ticket.getTicketId(), newStatus);
             return;
         }
 
         String locationLabel = ticketAddress != null
                 ? ticketAddress
-                : boundary.getWard().trim();
+                : (boundary != null && boundary.getWard() != null ? boundary.getWard().trim() : "khu vực lân cận");
         String issueSummary = extractIssueSummary(ticket);
         String issueDetail = issueSummary.isEmpty() ? "" : " (" + issueSummary + ")";
 
@@ -680,76 +716,35 @@ public class NotificationServiceImpl implements NotificationService {
             }
         }
 
+        // Lớp 2: Chống trùng thông báo theo bộ (user_id, ticket_id, title)
+        Set<UUID> alreadyNotifiedIds = userNotificationRepository.findNotifiedUserIdsByTicketIdAndTitle(
+                ticket.getTicketId(), title
+        );
+        Set<UUID> excludedIds = alreadyNotifiedIds != null ? alreadyNotifiedIds : Collections.emptySet();
+
+        List<UUID> remainingUserIds = new ArrayList<>();
+        Set<UUID> dedupedIds = new LinkedHashSet<>();
+        for (UUID uid : targetUserIds) {
+            if (uid != null && !excludedIds.contains(uid) && dedupedIds.add(uid)) {
+                remainingUserIds.add(uid);
+            }
+        }
+
+        if (remainingUserIds.isEmpty()) {
+            log.info("All matched residents already received SOS notification '{}' for ticketId={}. Skipping.",
+                    title, ticket.getTicketId());
+            return;
+        }
+
+        List<User> matchingResidents = userRepository.findAllById(remainingUserIds);
+        if (matchingResidents == null || matchingResidents.isEmpty()) {
+            return;
+        }
+
         createAndSendNotification(ticket, matchingResidents, title, content);
 
-        log.info("Sent SOS ward notification for ticketId={}, transition={}->{}, recipientCount={}",
+        log.info("Sent SOS area notification for ticketId={}, transition={}->{}, recipientCount={}",
                 ticket.getTicketId(), prevStatus, newStatus, matchingResidents.size());
-    }
-
-    private boolean isResidentInSameWardAsTicket(User resident, String ticketAddress, LocationBoundary boundary) {
-        if (resident == null || resident.getWard() == null || resident.getWard().isBlank()) {
-            return false;
-        }
-
-        String rawWard = resident.getWard().trim();
-        String coreWard = rawWard
-                .replaceFirst("^(?i)(Phường|Xã|Thị trấn|P\\.)\\s*", "")
-                .trim();
-        if (coreWard.isEmpty()) {
-            return false;
-        }
-
-        // Đồng bộ 1-1 với TicketServiceImpl.getLifeThreateningTicketsInSameWard:
-        // Nếu tên lõi chỉ là số (VD: "1", "2", "10"), giữ tiền tố "Phường " để tránh bắt nhầm số nhà/tên đường
-        String wardPattern = coreWard.matches("^\\d+$")
-                ? "Phường " + coreWard
-                : coreWard;
-
-        String userProvince = (resident.getProvince() != null && !resident.getProvince().isBlank())
-                ? resident.getProvince().trim()
-                : "";
-
-        boolean addressMatches = false;
-        if (ticketAddress != null) {
-            String lowerAddr = ticketAddress.toLowerCase(Locale.ROOT);
-            String lowerWardPattern = wardPattern.toLowerCase(Locale.ROOT);
-            boolean wardInAddr = lowerAddr.contains(lowerWardPattern + ",")
-                    || lowerAddr.endsWith(lowerWardPattern);
-            boolean provinceInAddr = userProvince.isEmpty() || matchesProvince(lowerAddr, userProvince);
-            addressMatches = wardInAddr && provinceInAddr;
-        }
-
-        boolean boundaryMatches = false;
-        if (boundary != null && boundary.getWard() != null && !boundary.getWard().isBlank()) {
-            String abWard = boundary.getWard().trim();
-            boolean wardEq = abWard.equalsIgnoreCase(rawWard)
-                    || abWard.equalsIgnoreCase(wardPattern)
-                    || abWard.equalsIgnoreCase("Phường " + wardPattern)
-                    || abWard.equalsIgnoreCase("Xã " + wardPattern)
-                    || abWard.equalsIgnoreCase("Thị trấn " + wardPattern);
-            String abProvinceLower = boundary.getProvince() != null
-                    ? boundary.getProvince().trim().toLowerCase(Locale.ROOT)
-                    : "";
-            boolean provinceEq = userProvince.isEmpty() || matchesProvince(abProvinceLower, userProvince);
-            boundaryMatches = wardEq && provinceEq;
-        }
-
-        return addressMatches || boundaryMatches;
-    }
-
-    private boolean matchesProvince(String targetLower, String userProvince) {
-        if (targetLower == null || targetLower.isEmpty()) {
-            return false;
-        }
-        String lowerUserProv = userProvince.toLowerCase(Locale.ROOT);
-        if (targetLower.contains(lowerUserProv)) {
-            return true;
-        }
-        String coreProv = userProvince
-                .replaceFirst("^(?i)(Thành phố|Tỉnh|TP\\.|TP)\\s*", "")
-                .trim()
-                .toLowerCase(Locale.ROOT);
-        return !coreProv.isEmpty() && targetLower.contains(coreProv);
     }
 
     private String extractIssueSummary(Ticket ticket) {
