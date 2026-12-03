@@ -6,9 +6,11 @@ import com.cityfix.backend.model.dto.request.RefreshTokenRequest;
 import com.cityfix.backend.model.dto.request.ResendOtpRequest;
 import com.cityfix.backend.model.dto.request.ResetPasswordRequest;
 import com.cityfix.backend.model.dto.request.UpdatePhoneRequest;
+import com.cityfix.backend.model.dto.request.UpdateTemporaryLocationRequest;
 import com.cityfix.backend.model.dto.request.UserRegisterRequest;
 import com.cityfix.backend.model.dto.request.VerifyOtpRequest;
 import com.cityfix.backend.model.dto.response.LoginResponse;
+import com.cityfix.backend.model.dto.response.TemporaryLocationResponse;
 import com.cityfix.backend.model.dto.response.UserRegisterResponse;
 
 public interface UserService {
@@ -26,4 +28,5 @@ public interface UserService {
     com.cityfix.backend.model.dto.response.UserProfileResponse getMyProfile();
     com.cityfix.backend.model.dto.response.UserProfileResponse updateMyProfile(com.cityfix.backend.model.dto.request.UpdateProfileRequest request);
     com.cityfix.backend.model.dto.response.UserProfileResponse updateMyPhoneNumber(UpdatePhoneRequest request);
+    TemporaryLocationResponse updateTemporaryLocation(UpdateTemporaryLocationRequest request);
 }

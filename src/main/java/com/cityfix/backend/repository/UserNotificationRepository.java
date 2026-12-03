@@ -35,4 +35,16 @@ public interface UserNotificationRepository extends JpaRepository<UserNotificati
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("UPDATE UserNotification un SET un.isRead = true, un.readAt = CURRENT_TIMESTAMP WHERE un.user.userId = :userId AND un.isRead = false")
     int markAllAsReadByUserId(@Param("userId") UUID userId);
+
+    @Query("""
+        SELECT DISTINCT un.user.userId
+        FROM UserNotification un
+        JOIN un.notification n
+        WHERE n.ticket.ticketId = :ticketId
+          AND n.title = :title
+        """)
+    java.util.Set<UUID> findNotifiedUserIdsByTicketIdAndTitle(
+            @Param("ticketId") UUID ticketId,
+            @Param("title") String title
+    );
 }

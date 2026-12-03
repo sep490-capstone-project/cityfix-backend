@@ -45,6 +45,7 @@ public interface UserMapper {
     }
 
     @Mapping(target = "phoneNumber", ignore = true)
+    @Mapping(target = "email", ignore = true)
     @org.mapstruct.BeanMapping(nullValuePropertyMappingStrategy = org.mapstruct.NullValuePropertyMappingStrategy.IGNORE)
     void updateUserFromRequest(com.cityfix.backend.model.dto.request.UpdateProfileRequest request, @org.mapstruct.MappingTarget User user);
 }

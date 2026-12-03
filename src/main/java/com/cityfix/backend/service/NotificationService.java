@@ -38,6 +38,8 @@ public interface NotificationService {
 
     void notifySosTicketStatusChanged(Ticket ticket, TicketStatus prevStatus, TicketStatus newStatus);
 
+    void processSosTicketStatusChanged(UUID ticketId, TicketStatus prevStatus, TicketStatus newStatus);
+
     StaffRequestResponse sendStaffRequestToManager(CreateStaffRequest request);
 
     Page<NotificationResponse> getMyNotifications(Boolean isRead, Pageable pageable);

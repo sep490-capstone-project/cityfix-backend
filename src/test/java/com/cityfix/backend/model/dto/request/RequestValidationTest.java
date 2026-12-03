@@ -433,9 +433,10 @@ class RequestValidationTest {
     }
 
     @Test
-    @DisplayName("updateProfileRequest_validatesFourBasicFieldsWithoutPhoneNumber")
-    void updateProfileRequest_validatesFourBasicFieldsWithoutPhoneNumber() {
+    @DisplayName("updateProfileRequest_validatesBasicFieldsAndEmailWithoutPhoneNumber")
+    void updateProfileRequest_validatesBasicFieldsWithoutPhoneNumber() {
         UpdateProfileRequest valid = UpdateProfileRequest.builder()
+                .email("nguyenvana@gmail.com")
                 .fullName("Nguyễn Văn A")
                 .address("123 Lê Lợi")
                 .province("TP. Hồ Chí Minh")
@@ -444,6 +445,7 @@ class RequestValidationTest {
         assertThat(validator.validate(valid)).isEmpty();
 
         UpdateProfileRequest invalid = UpdateProfileRequest.builder()
+                .email("invalid-email")
                 .fullName("   ")
                 .address("")
                 .province("   ")
@@ -451,7 +453,18 @@ class RequestValidationTest {
                 .build();
         Set<ConstraintViolation<UpdateProfileRequest>> violations = validator.validate(invalid);
         assertThat(violations).extracting(v -> v.getPropertyPath().toString())
-                .contains("fullName", "address", "province", "ward");
+                .contains("email", "fullName", "address", "province", "ward");
+
+        UpdateProfileRequest blankEmail = UpdateProfileRequest.builder()
+                .email("   ")
+                .fullName("Nguyễn Văn A")
+                .address("123 Lê Lợi")
+                .province("TP. Hồ Chí Minh")
+                .ward("Phường Bến Nghé")
+                .build();
+        assertThat(validator.validate(blankEmail))
+                .extracting(v -> v.getPropertyPath().toString())
+                .contains("email");
     }
 }
 

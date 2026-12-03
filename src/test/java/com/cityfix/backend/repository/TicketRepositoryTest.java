@@ -202,5 +202,51 @@ class TicketRepositoryTest {
                 .replace("tt.", "")
                 .trim();
     }
+
+    @Test
+    @DisplayName("findLifeThreateningTicketIdsByHomeOrTempLocation_usesGroupBySingleColumnAndPostGis")
+    void findLifeThreateningTicketIdsByHomeOrTempLocation_usesGroupBySingleColumnAndPostGis() throws Exception {
+        Method method = TicketRepository.class.getMethod(
+                "findLifeThreateningTicketIdsByHomeOrTempLocation",
+                boolean.class, String.class, Collection.class, String.class,
+                boolean.class, String.class, Collection.class, String.class,
+                boolean.class, double.class, double.class, double.class,
+                Collection.class, Pageable.class
+        );
+        Query query = method.getAnnotation(Query.class);
+        assertThat(query).isNotNull();
+        assertThat(query.nativeQuery()).isTrue();
+        assertBalancedParentheses(query.value());
+        assertBalancedParentheses(query.countQuery());
+        assertThat(query.value())
+                .contains("SELECT t.ticket_id")
+                .contains("GROUP BY t.ticket_id, t.created_at")
+                .contains("ST_DWithin")
+                .contains("ST_Contains");
+        assertThat(query.countQuery()).contains("SELECT COUNT(DISTINCT t.ticket_id)");
+    }
+
+    @Test
+    @DisplayName("findSosTargetResidentIds_usesUnionCutoffTimeAndPostGisWithoutExcludeUserId")
+    void findSosTargetResidentIds_usesUnionCutoffTimeAndPostGisWithoutExcludeUserId() throws Exception {
+        Method method = UserRepository.class.getMethod(
+                "findSosTargetResidentIds",
+                boolean.class, Collection.class, String.class,
+                boolean.class, double.class, double.class, double.class,
+                java.time.LocalDateTime.class
+        );
+        Query query = method.getAnnotation(Query.class);
+        assertThat(query).isNotNull();
+        assertThat(query.nativeQuery()).isTrue();
+        assertBalancedParentheses(query.value());
+        assertThat(query.value())
+                .contains("UNION")
+                .contains(":cutoffTime")
+                .contains("ST_DWithin")
+                .contains("LOWER(TRIM(ua.ward)) IN (:wardCandidates)")
+                .contains("LOWER(TRIM(uta.ward)) IN (:wardCandidates)")
+                .doesNotContain("make_interval")
+                .doesNotContain("excludeUserId");
+    }
 }
 

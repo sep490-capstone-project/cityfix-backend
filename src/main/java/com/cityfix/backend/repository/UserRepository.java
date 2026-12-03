@@ -161,6 +161,62 @@ public interface UserRepository extends JpaRepository<User, UUID> {
         return findResidentsWithWardByStatus(UserStatus.ACTIVE);
     }
 
+    @Query(value = """
+        SELECT candidate.user_id
+        FROM (
+            SELECT ua.user_id
+            FROM user_address ua
+            WHERE :hasWard = true
+              AND LOWER(TRIM(ua.ward)) IN (:wardCandidates)
+              AND (
+                  :province = ''
+                  OR LOWER(ua.province) LIKE LOWER(CONCAT('%', :province, '%'))
+              )
+
+            UNION
+
+            SELECT uta.user_id
+            FROM user_temporary_address uta
+            WHERE :hasWard = true
+              AND uta.updated_at >= :cutoffTime
+              AND uta.ward IS NOT NULL
+              AND LOWER(TRIM(uta.ward)) IN (:wardCandidates)
+              AND (
+                  :province = ''
+                  OR uta.province IS NULL
+                  OR LOWER(uta.province) LIKE LOWER(CONCAT('%', :province, '%'))
+              )
+
+            UNION
+
+            SELECT uta.user_id
+            FROM user_temporary_address uta
+            WHERE :hasCoordinates = true
+              AND uta.updated_at >= :cutoffTime
+              AND ST_DWithin(
+                    uta.location,
+                    ST_SetSRID(ST_MakePoint(:sosLng, :sosLat), 4326)::geography,
+                    :radiusMeters
+                  )
+        ) candidate
+        INNER JOIN user_account u ON u.user_id = candidate.user_id
+        INNER JOIN user_profile up ON up.user_id = u.user_id
+        INNER JOIN role r ON r.role_id = up.role_id
+        WHERE u.status = 'ACTIVE'
+          AND u.is_deleted = false
+          AND UPPER(r.role_name) = 'RESIDENT'
+        """, nativeQuery = true)
+    List<UUID> findSosTargetResidentIds(
+            @Param("hasWard") boolean hasWard,
+            @Param("wardCandidates") Collection<String> wardCandidates,
+            @Param("province") String province,
+            @Param("hasCoordinates") boolean hasCoordinates,
+            @Param("sosLat") double sosLat,
+            @Param("sosLng") double sosLng,
+            @Param("radiusMeters") double radiusMeters,
+            @Param("cutoffTime") java.time.LocalDateTime cutoffTime
+    );
+
     @Query("SELECT u.status, COUNT(u) FROM User u WHERE u.isDeleted = false GROUP BY u.status")
     List<Object[]> countUsersGroupByStatus();
 
