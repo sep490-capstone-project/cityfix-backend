@@ -71,7 +71,7 @@ public class TicketController {
 
     @GetMapping("/life-threatening")
     @PreAuthorize("isAuthenticated()")
-    @Operation(summary = "Lấy danh sách vé sự cố nguy hiểm đến tính mạng cùng Phường", description = "Trả về danh sách phân trang các vé có isLifeThreatening = true, trạng thái ASSIGNED, IN_PROGRESS, RESOLVED trong cùng khu vực Phường với người dùng hiện tại.")
+    @Operation(summary = "Lấy danh sách vé sự cố nguy hiểm đến tính mạng cùng khu vực / bán kính 1km", description = "Trả về danh sách phân trang các vé có isLifeThreatening = true, trạng thái ASSIGNED, IN_PROGRESS, RESOLVED thuộc cùng Phường nhà, cùng Phường vị trí tạm thời còn hạn hoặc trong bán kính 1km quanh vị trí tạm thời.")
     public ResponseEntity<BaseResponse<Page<TicketResponse>>> getLifeThreateningTicketsInSameWard(
             @PageableDefault(size = 10) Pageable pageable) {
         Page<TicketResponse> response = ticketService.getLifeThreateningTicketsInSameWard(pageable);

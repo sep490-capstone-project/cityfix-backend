@@ -1,5 +1,6 @@
 package com.cityfix.backend.service.impl;
 
+import com.cityfix.backend.config.LocationProperties;
 import com.cityfix.backend.exception.AppException;
 import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.mapper.UserMapper;
@@ -9,18 +10,31 @@ import com.cityfix.backend.model.dto.request.RefreshTokenRequest;
 import com.cityfix.backend.model.dto.request.ResendOtpRequest;
 import com.cityfix.backend.model.dto.request.ResetPasswordRequest;
 import com.cityfix.backend.model.dto.request.UpdatePhoneRequest;
+import com.cityfix.backend.model.dto.request.UpdateTemporaryLocationRequest;
 import com.cityfix.backend.model.dto.request.UserRegisterRequest;
 import com.cityfix.backend.model.dto.request.VerifyOtpRequest;
+import com.cityfix.backend.model.dto.response.LocationBoundary;
 import com.cityfix.backend.model.dto.response.LoginResponse;
+import com.cityfix.backend.model.dto.response.TemporaryLocationResponse;
 import com.cityfix.backend.model.dto.response.UserRegisterResponse;
 import com.cityfix.backend.model.entity.User;
+import com.cityfix.backend.model.entity.UserTemporaryAddress;
 import com.cityfix.backend.model.entity.Role;
 import com.cityfix.backend.repository.UserRepository;
+import com.cityfix.backend.repository.UserTemporaryAddressRepository;
 import com.cityfix.backend.repository.RoleRepository;
 import com.cityfix.backend.service.EmailService;
+import com.cityfix.backend.service.LocationService;
 import com.cityfix.backend.service.OtpService;
 import com.cityfix.backend.service.TokenService;
 import com.cityfix.backend.service.UserService;
+import com.cityfix.backend.util.GeoUtils;
+import java.time.Duration;
+import java.time.LocalDateTime;
+import java.util.Locale;
+import java.util.Optional;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseAuthException;
 import com.google.firebase.auth.FirebaseToken;
@@ -43,12 +57,16 @@ public class UserServiceImpl implements UserService {
     private final TokenService tokenService;
     private final OtpService otpService;
     private final EmailService emailService;
+    private final UserTemporaryAddressRepository userTemporaryAddressRepository;
+    private final LocationService locationService;
+    private final LocationProperties locationProperties;
 
     @Override
     @Transactional
     public UserRegisterResponse registerUser(UserRegisterRequest request) {
+        String normalizedEmail = normalizeEmail(request.getEmail());
 
-        java.util.Optional<User> existingUserOpt = userRepository.findByEmail(request.getEmail());
+        java.util.Optional<User> existingUserOpt = userRepository.findByEmail(normalizedEmail);
         if (existingUserOpt.isPresent()) {
             User existingUser = existingUserOpt.get();
             if (existingUser.isDeleted()) {
@@ -62,6 +80,7 @@ public class UserServiceImpl implements UserService {
         }
 
         User user = userMapper.toUser(request);
+        user.setEmail(normalizedEmail);
         user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         Role residentRole = roleRepository.findByRoleName("RESIDENT")
                 .orElseThrow(() -> new RuntimeException("Default role not found"));
@@ -153,7 +172,8 @@ public class UserServiceImpl implements UserService {
 
     @Override
     public LoginResponse login(LoginRequest request) {
-        User user = userRepository.findByEmailAndIsDeletedFalse(request.getEmail())
+        String normalizedEmail = normalizeEmail(request.getEmail());
+        User user = userRepository.findByEmailAndIsDeletedFalse(normalizedEmail)
                 .orElseThrow(() -> new AppException(ErrorCode.ACCOUNT_NOT_FOUND));
 
         if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
@@ -261,8 +281,31 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findByEmailAndIsDeletedFalse(email)
                 .orElseThrow(() -> new AppException(ErrorCode.ACCOUNT_NOT_FOUND));
 
+        String oldEmail = normalizeEmail(user.getEmail());
+        String newEmail = normalizeEmail(request.getEmail());
+        boolean emailChanged = newEmail != null && !newEmail.equals(oldEmail);
+
+        if (emailChanged) {
+            userRepository.findByEmailAndIsDeletedFalse(newEmail)
+                    .ifPresent(existingUser -> {
+                        if (!existingUser.getUserId().equals(user.getUserId())) {
+                            throw new AppException(ErrorCode.EMAIL_ALREADY_EXISTS);
+                        }
+                    });
+            user.setEmail(newEmail);
+        }
+
         userMapper.updateUserFromRequest(request, user);
         userRepository.save(user);
+
+        if (emailChanged) {
+            tokenService.revokeAllRefreshTokens(user.getUserId());
+            String currentAccessToken = extractCurrentBearerToken();
+            if (currentAccessToken != null) {
+                tokenService.blacklistToken(currentAccessToken);
+            }
+        }
+
         return userMapper.toUserProfileResponse(user);
     }
 
@@ -308,6 +351,91 @@ public class UserServiceImpl implements UserService {
             log.error("Firebase verify token failed during phone update: {}", e.getMessage());
             throw new AppException(ErrorCode.UNAUTHENTICATED);
         }
+    }
+
+    @Override
+    @Transactional
+    public TemporaryLocationResponse updateTemporaryLocation(UpdateTemporaryLocationRequest request) {
+        String email = getCurrentUserEmail();
+        User user = userRepository.findByEmailAndIsDeletedFalse(email)
+                .orElseThrow(() -> new AppException(ErrorCode.ACCOUNT_NOT_FOUND));
+
+        if (user.getStatus() == com.cityfix.backend.model.enums.UserStatus.BLOCKED) {
+            throw new AppException(ErrorCode.ACCOUNT_BANNED);
+        }
+
+        double newLat = request.getLatitude();
+        double newLng = request.getLongitude();
+        LocalDateTime now = LocalDateTime.now();
+
+        double minDistanceMeters = locationProperties != null ? locationProperties.getMinUpdateDistanceMeters() : 100.0;
+        long minIntervalMinutes = locationProperties != null ? locationProperties.getMinUpdateIntervalMinutes() : 5L;
+
+        Optional<UserTemporaryAddress> existingOpt = userTemporaryAddressRepository.findById(user.getUserId());
+        if (existingOpt.isPresent()) {
+            UserTemporaryAddress existing = existingOpt.get();
+            if (existing.getLatitude() != null && existing.getLongitude() != null && existing.getUpdatedAt() != null) {
+                double distanceMeters = GeoUtils.haversineMeters(
+                        existing.getLatitude(), existing.getLongitude(), newLat, newLng
+                );
+                long elapsedSeconds = Duration.between(existing.getUpdatedAt(), now).getSeconds();
+                if (distanceMeters < minDistanceMeters && elapsedSeconds < minIntervalMinutes * 60L) {
+                    return TemporaryLocationResponse.builder()
+                            .latitude(existing.getLatitude())
+                            .longitude(existing.getLongitude())
+                            .province(existing.getProvince())
+                            .ward(existing.getWard())
+                            .updatedAt(existing.getUpdatedAt())
+                            .updated(false)
+                            .build();
+                }
+            }
+        }
+
+        String province = null;
+        String ward = null;
+        if (locationService != null) {
+            LocationBoundary boundary = locationService.getBoundaryFromCoordinates(newLat, newLng);
+            if (boundary != null) {
+                province = (boundary.getProvince() != null && !boundary.getProvince().isBlank())
+                        ? boundary.getProvince().trim()
+                        : null;
+                ward = (boundary.getWard() != null && !boundary.getWard().isBlank())
+                        ? boundary.getWard().trim()
+                        : null;
+            }
+        }
+
+        userTemporaryAddressRepository.upsertTemporaryLocation(
+                user.getUserId(), newLat, newLng, province, ward, now
+        );
+
+        return TemporaryLocationResponse.builder()
+                .latitude(newLat)
+                .longitude(newLng)
+                .province(province)
+                .ward(ward)
+                .updatedAt(now)
+                .updated(true)
+                .build();
+    }
+
+    private String normalizeEmail(String rawEmail) {
+        if (rawEmail == null) {
+            return null;
+        }
+        return rawEmail.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private String extractCurrentBearerToken() {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
+            String authHeader = attrs.getRequest().getHeader("Authorization");
+            if (authHeader != null && authHeader.startsWith("Bearer ")) {
+                String token = authHeader.substring(7).trim();
+                return token.isEmpty() ? null : token;
+            }
+        }
+        return null;
     }
 
     private String normalizeVietnamPhone(String rawPhone) {

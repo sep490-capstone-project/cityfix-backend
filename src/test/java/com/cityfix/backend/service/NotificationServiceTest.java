@@ -82,6 +82,10 @@ class NotificationServiceTest {
     @Mock
     private com.cityfix.backend.service.LocationService locationService;
     @Mock
+    private com.cityfix.backend.config.LocationProperties locationProperties;
+    @Mock
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
+    @Mock
     private SecurityContext securityContext;
 
     @InjectMocks
@@ -961,56 +965,75 @@ class NotificationServiceTest {
     }
 
     @Test
-    @DisplayName("notifySosTicketStatusChanged_addressAndBoundaryMatching_notifiesOnlyActiveSameWardResidents")
-    void notifySosTicketStatusChanged_addressAndBoundaryMatching_notifiesOnlyActiveSameWardResidents() {
-        Role residentRole = new Role(UUID.randomUUID(), "RESIDENT");
-        Role staffRole = new Role(UUID.randomUUID(), "STAFF");
-
-        User residentSameWard1 = User.builder()
-                .userId(UUID.randomUUID())
-                .fullName("Cư dân Bến Nghé 1")
-                .role(residentRole)
-                .province("TP. Hồ Chí Minh")
-                .ward("Phường Bến Nghé")
-                .status(UserStatus.ACTIVE)
-                .build();
-
-        User residentSameWard2 = User.builder()
-                .userId(UUID.randomUUID())
-                .fullName("Cư dân Bến Nghé 2")
-                .role(residentRole)
-                .province("Thành phố Hồ Chí Minh")
-                .ward("P. Bến Nghé")
-                .status(UserStatus.ACTIVE)
-                .build();
-
-        User residentOtherWard = User.builder()
-                .userId(UUID.randomUUID())
-                .fullName("Cư dân Đa Kao")
-                .role(residentRole)
-                .province("TP. Hồ Chí Minh")
-                .ward("Phường Đa Kao")
-                .status(UserStatus.ACTIVE)
-                .build();
-
-        User staffSameWard = User.builder()
-                .userId(UUID.randomUUID())
-                .fullName("Nhân viên Bến Nghé")
-                .role(staffRole)
-                .province("TP. Hồ Chí Minh")
-                .ward("Phường Bến Nghé")
-                .status(UserStatus.ACTIVE)
-                .build();
-
+    @DisplayName("notifySosTicketStatusChanged_validTransition_publishesAsyncSosEvent")
+    void notifySosTicketStatusChanged_validTransition_publishesAsyncSosEvent() {
+        UUID ticketId = UUID.randomUUID();
         Ticket sosTicket = Ticket.builder()
-                .ticketId(UUID.randomUUID())
+                .ticketId(ticketId)
                 .address("123 Nguyễn Huệ, Phường Bến Nghé, Quận 1, Thành phố Hồ Chí Minh")
                 .isLifeThreatening(true)
                 .status(com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS)
                 .build();
 
-        when(userRepository.findActiveResidentsWithWard())
-                .thenReturn(List.of(residentSameWard1, residentSameWard2, residentOtherWard, staffSameWard));
+        notificationService.notifySosTicketStatusChanged(
+                sosTicket,
+                com.cityfix.backend.model.enums.TicketStatus.INITIATED,
+                com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS
+        );
+
+        ArgumentCaptor<com.cityfix.backend.event.SosTicketStatusChangedEvent> eventCaptor =
+                ArgumentCaptor.forClass(com.cityfix.backend.event.SosTicketStatusChangedEvent.class);
+        verify(eventPublisher, times(1)).publishEvent(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().getTicketId()).isEqualTo(ticketId);
+        assertThat(eventCaptor.getValue().getNewStatus()).isEqualTo(com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS);
+    }
+
+    @Test
+    @DisplayName("processSosTicketStatusChanged_unionQueryAndLayer2Dedup_sendsOnlyToUnnotifiedResidents")
+    void processSosTicketStatusChanged_unionQueryAndLayer2Dedup_sendsOnlyToUnnotifiedResidents() {
+        Role residentRole = new Role(UUID.randomUUID(), "RESIDENT");
+        User residentNew = User.builder()
+                .userId(UUID.randomUUID())
+                .fullName("Cư dân mới")
+                .role(residentRole)
+                .status(UserStatus.ACTIVE)
+                .build();
+        User residentAlreadyNotified = User.builder()
+                .userId(UUID.randomUUID())
+                .fullName("Cư dân đã nhận")
+                .role(residentRole)
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        org.locationtech.jts.geom.GeometryFactory gf = new org.locationtech.jts.geom.GeometryFactory();
+        org.locationtech.jts.geom.Point point = gf.createPoint(new org.locationtech.jts.geom.Coordinate(106.7009, 10.7769));
+
+        UUID ticketId = UUID.randomUUID();
+        Ticket sosTicket = Ticket.builder()
+                .ticketId(ticketId)
+                .address("123 Nguyễn Huệ, Phường Bến Nghé, Thành phố Hồ Chí Minh")
+                .location(point)
+                .isLifeThreatening(true)
+                .status(com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS)
+                .build();
+
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(sosTicket));
+        when(locationService.getBoundaryFromCoordinates(10.7769, 106.7009))
+                .thenReturn(com.cityfix.backend.model.dto.response.LocationBoundary.builder()
+                        .province("Thành phố Hồ Chí Minh")
+                        .ward("Phường Bến Nghé")
+                        .build());
+        when(locationProperties.getTemporaryTtlHours()).thenReturn(4L);
+        when(locationProperties.getSosRadiusMeters()).thenReturn(1000.0);
+        when(userRepository.findSosTargetResidentIds(
+                eq(true), anyCollection(), eq("Hồ Chí Minh"), eq(true),
+                eq(10.7769), eq(106.7009), eq(1000.0), any(java.time.LocalDateTime.class)))
+                .thenReturn(List.of(residentNew.getUserId(), residentAlreadyNotified.getUserId()));
+        when(userNotificationRepository.findNotifiedUserIdsByTicketIdAndTitle(
+                eq(ticketId), eq("[SOS Khu vực] Cảnh báo sự cố khẩn cấp đang xử lý")))
+                .thenReturn(java.util.Set.of(residentAlreadyNotified.getUserId()));
+        when(userRepository.findAllById(List.of(residentNew.getUserId())))
+                .thenReturn(List.of(residentNew));
         when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
         when(notificationMapper.toResponse(any(UserNotification.class))).thenAnswer(inv -> {
             UserNotification un = inv.getArgument(0);
@@ -1021,9 +1044,9 @@ class NotificationServiceTest {
                     .build();
         });
 
-        notificationService.notifySosTicketStatusChanged(
-                sosTicket,
-                com.cityfix.backend.model.enums.TicketStatus.INITIATED,
+        notificationService.processSosTicketStatusChanged(
+                ticketId,
+                com.cityfix.backend.model.enums.TicketStatus.ASSIGNED,
                 com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS
         );
 
@@ -1032,66 +1055,56 @@ class NotificationServiceTest {
         Notification saved = captor.getValue();
 
         assertThat(saved.getTitle()).isEqualTo("[SOS Khu vực] Cảnh báo sự cố khẩn cấp đang xử lý");
-        assertThat(saved.getContent()).contains("123 Nguyễn Huệ, Phường Bến Nghé");
         List<UUID> recipientIds = saved.getRecipients().stream().map(un -> un.getUser().getUserId()).toList();
-        assertThat(recipientIds).containsExactlyInAnyOrder(residentSameWard1.getUserId(), residentSameWard2.getUserId());
+        assertThat(recipientIds).containsExactly(residentNew.getUserId());
     }
 
     @Test
-    @DisplayName("notifySosTicketStatusChanged_numericWardAndPostGisBoundary_preventsFalsePositivesAndMatchesBoundary")
-    void notifySosTicketStatusChanged_numericWardAndPostGisBoundary_preventsFalsePositivesAndMatchesBoundary() {
+    @DisplayName("processSosTicketStatusChanged_outsideBoundaryWithCoordinates_stillQueries1KmRadius")
+    void processSosTicketStatusChanged_outsideBoundaryWithCoordinates_stillQueries1KmRadius() {
         Role residentRole = new Role(UUID.randomUUID(), "RESIDENT");
-
-        User residentWard1 = User.builder()
+        User nearbyResident = User.builder()
                 .userId(UUID.randomUUID())
                 .role(residentRole)
-                .province("TP. Hồ Chí Minh")
-                .ward("1")
-                .status(UserStatus.ACTIVE)
-                .build();
-
-        User residentWard10 = User.builder()
-                .userId(UUID.randomUUID())
-                .role(residentRole)
-                .province("TP. Hồ Chí Minh")
-                .ward("Phường 10")
                 .status(UserStatus.ACTIVE)
                 .build();
 
         org.locationtech.jts.geom.GeometryFactory gf = new org.locationtech.jts.geom.GeometryFactory();
         org.locationtech.jts.geom.Point point = gf.createPoint(new org.locationtech.jts.geom.Coordinate(106.68, 10.77));
 
-        // Địa chỉ chỉ có số nhà/đường số 1 nhưng thuộc Phường 10 theo PostGIS & Address
-        Ticket sosTicketWard10 = Ticket.builder()
-                .ticketId(UUID.randomUUID())
-                .address("15 Đường số 1")
+        UUID ticketId = UUID.randomUUID();
+        Ticket sosTicket = Ticket.builder()
+                .ticketId(ticketId)
+                .address("Khu vực cầu cảng")
                 .location(point)
                 .isLifeThreatening(true)
                 .status(com.cityfix.backend.model.enums.TicketStatus.RESOLVED)
                 .build();
 
-        when(locationService.getBoundaryFromCoordinates(10.77, 106.68))
-                .thenReturn(com.cityfix.backend.model.dto.response.LocationBoundary.builder()
-                        .province("Thành phố Hồ Chí Minh")
-                        .ward("Phường 10")
-                        .build());
-        when(userRepository.findActiveResidentsWithWard())
-                .thenReturn(List.of(residentWard1, residentWard10));
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(sosTicket));
+        when(locationService.getBoundaryFromCoordinates(10.77, 106.68)).thenReturn(null);
+        when(locationProperties.getTemporaryTtlHours()).thenReturn(4L);
+        when(locationProperties.getSosRadiusMeters()).thenReturn(1000.0);
+        when(userRepository.findSosTargetResidentIds(
+                eq(false), eq(List.of("__NONE__")), eq(""), eq(true),
+                eq(10.77), eq(106.68), eq(1000.0), any(java.time.LocalDateTime.class)))
+                .thenReturn(List.of(nearbyResident.getUserId()));
+        when(userNotificationRepository.findNotifiedUserIdsByTicketIdAndTitle(
+                eq(ticketId), eq("[SOS Khu vực] Sự cố khẩn cấp đã được khắc phục tại hiện trường")))
+                .thenReturn(Collections.emptySet());
+        when(userRepository.findAllById(List.of(nearbyResident.getUserId())))
+                .thenReturn(List.of(nearbyResident));
         when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        notificationService.notifySosTicketStatusChanged(
-                sosTicketWard10,
+        notificationService.processSosTicketStatusChanged(
+                ticketId,
                 com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS,
                 com.cityfix.backend.model.enums.TicketStatus.RESOLVED
         );
 
         ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
         verify(notificationRepository, times(1)).save(captor.capture());
-        Notification saved = captor.getValue();
-
-        assertThat(saved.getTitle()).isEqualTo("[SOS Khu vực] Sự cố khẩn cấp đã được khắc phục tại hiện trường");
-        List<UUID> recipientIds = saved.getRecipients().stream().map(un -> un.getUser().getUserId()).toList();
-        assertThat(recipientIds).containsExactly(residentWard10.getUserId());
+        assertThat(captor.getValue().getTitle()).isEqualTo("[SOS Khu vực] Sự cố khẩn cấp đã được khắc phục tại hiện trường");
     }
 
     @Test
@@ -1125,7 +1138,7 @@ class NotificationServiceTest {
                 com.cityfix.backend.model.enums.TicketStatus.REJECTED
         );
 
-        verify(userRepository, never()).findActiveResidentsWithWard();
+        verifyNoInteractions(eventPublisher);
         verify(notificationRepository, never()).save(any());
     }
 
@@ -1138,6 +1151,7 @@ class NotificationServiceTest {
                 com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS
         );
 
+        verifyNoInteractions(eventPublisher);
         verifyNoInteractions(userRepository);
         verify(notificationRepository, never()).save(any());
     }

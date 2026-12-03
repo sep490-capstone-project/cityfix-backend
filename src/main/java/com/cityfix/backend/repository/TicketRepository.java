@@ -543,6 +543,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
                             OR LOWER(ab.ward) = LOWER(CONCAT('Phường ', :wardPattern))
                             OR LOWER(ab.ward) = LOWER(CONCAT('Xã ', :wardPattern))
                             OR LOWER(ab.ward) = LOWER(CONCAT('Thị trấn ', :wardPattern))
+                            OR LOWER(ab.ward) = LOWER(CONCAT('Đặc khu ', :wardPattern))
                         )
                         AND (:province IS NULL OR :province = '' OR LOWER(ab.province) LIKE LOWER(CONCAT('%', :province, '%')))
                         AND function('ST_Contains', ab.geom, tl.location) = true
@@ -577,6 +578,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
                             OR LOWER(ab.ward) = LOWER(CONCAT('Phường ', :wardPattern))
                             OR LOWER(ab.ward) = LOWER(CONCAT('Xã ', :wardPattern))
                             OR LOWER(ab.ward) = LOWER(CONCAT('Thị trấn ', :wardPattern))
+                            OR LOWER(ab.ward) = LOWER(CONCAT('Đặc khu ', :wardPattern))
                         )
                         AND (:province IS NULL OR :province = '' OR LOWER(ab.province) LIKE LOWER(CONCAT('%', :province, '%')))
                         AND function('ST_Contains', ab.geom, tl.location) = true
@@ -589,6 +591,155 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
             @Param("wardPattern") String wardPattern,
             @Param("province") String province,
             @Param("statuses") java.util.Collection<TicketStatus> statuses,
+            Pageable pageable
+    );
+
+    @Query(value = """
+        SELECT t.ticket_id
+        FROM ticket t
+        INNER JOIN ticket_assessment ta ON ta.ticket_id = t.ticket_id
+        LEFT JOIN ticket_location tl ON tl.ticket_id = t.ticket_id
+        WHERE ta.is_life_threatening = true
+          AND t.status IN (:statuses)
+          AND (
+              (
+                  :hasHomeWard = true
+                  AND (
+                      (
+                          tl.address IS NOT NULL
+                          AND (
+                              LOWER(tl.address) LIKE LOWER(CONCAT('%', :homeWardPattern, ',%'))
+                              OR LOWER(tl.address) LIKE LOWER(CONCAT('%', :homeWardPattern))
+                          )
+                          AND (:homeProvince = '' OR LOWER(tl.address) LIKE LOWER(CONCAT('%', :homeProvince, '%')))
+                      )
+                      OR (
+                          tl.location IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM administrative_boundary ab
+                              WHERE ab.ward IS NOT NULL
+                                AND LOWER(TRIM(ab.ward)) IN (:homeWardCandidates)
+                                AND (:homeProvince = '' OR LOWER(ab.province) LIKE LOWER(CONCAT('%', :homeProvince, '%')))
+                                AND ST_Contains(ab.geom, tl.location)
+                          )
+                      )
+                  )
+              )
+              OR (
+                  :hasTempWard = true
+                  AND (
+                      (
+                          tl.address IS NOT NULL
+                          AND (
+                              LOWER(tl.address) LIKE LOWER(CONCAT('%', :tempWardPattern, ',%'))
+                              OR LOWER(tl.address) LIKE LOWER(CONCAT('%', :tempWardPattern))
+                          )
+                          AND (:tempProvince = '' OR LOWER(tl.address) LIKE LOWER(CONCAT('%', :tempProvince, '%')))
+                      )
+                      OR (
+                          tl.location IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM administrative_boundary ab2
+                              WHERE ab2.ward IS NOT NULL
+                                AND LOWER(TRIM(ab2.ward)) IN (:tempWardCandidates)
+                                AND (:tempProvince = '' OR LOWER(ab2.province) LIKE LOWER(CONCAT('%', :tempProvince, '%')))
+                                AND ST_Contains(ab2.geom, tl.location)
+                          )
+                      )
+                  )
+              )
+              OR (
+                  :hasTempCoords = true
+                  AND tl.location IS NOT NULL
+                  AND ST_DWithin(
+                        tl.location::geography,
+                        ST_SetSRID(ST_MakePoint(:tempLng, :tempLat), 4326)::geography,
+                        :radiusMeters
+                      )
+              )
+          )
+        GROUP BY t.ticket_id, t.created_at
+        ORDER BY t.created_at DESC
+        """,
+        countQuery = """
+        SELECT COUNT(DISTINCT t.ticket_id)
+        FROM ticket t
+        INNER JOIN ticket_assessment ta ON ta.ticket_id = t.ticket_id
+        LEFT JOIN ticket_location tl ON tl.ticket_id = t.ticket_id
+        WHERE ta.is_life_threatening = true
+          AND t.status IN (:statuses)
+          AND (
+              (
+                  :hasHomeWard = true
+                  AND (
+                      (
+                          tl.address IS NOT NULL
+                          AND (
+                              LOWER(tl.address) LIKE LOWER(CONCAT('%', :homeWardPattern, ',%'))
+                              OR LOWER(tl.address) LIKE LOWER(CONCAT('%', :homeWardPattern))
+                          )
+                          AND (:homeProvince = '' OR LOWER(tl.address) LIKE LOWER(CONCAT('%', :homeProvince, '%')))
+                      )
+                      OR (
+                          tl.location IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM administrative_boundary ab
+                              WHERE ab.ward IS NOT NULL
+                                AND LOWER(TRIM(ab.ward)) IN (:homeWardCandidates)
+                                AND (:homeProvince = '' OR LOWER(ab.province) LIKE LOWER(CONCAT('%', :homeProvince, '%')))
+                                AND ST_Contains(ab.geom, tl.location)
+                          )
+                      )
+                  )
+              )
+              OR (
+                  :hasTempWard = true
+                  AND (
+                      (
+                          tl.address IS NOT NULL
+                          AND (
+                              LOWER(tl.address) LIKE LOWER(CONCAT('%', :tempWardPattern, ',%'))
+                              OR LOWER(tl.address) LIKE LOWER(CONCAT('%', :tempWardPattern))
+                          )
+                          AND (:tempProvince = '' OR LOWER(tl.address) LIKE LOWER(CONCAT('%', :tempProvince, '%')))
+                      )
+                      OR (
+                          tl.location IS NOT NULL
+                          AND EXISTS (
+                              SELECT 1 FROM administrative_boundary ab2
+                              WHERE ab2.ward IS NOT NULL
+                                AND LOWER(TRIM(ab2.ward)) IN (:tempWardCandidates)
+                                AND (:tempProvince = '' OR LOWER(ab2.province) LIKE LOWER(CONCAT('%', :tempProvince, '%')))
+                                AND ST_Contains(ab2.geom, tl.location)
+                          )
+                      )
+                  )
+              )
+              OR (
+                  :hasTempCoords = true
+                  AND tl.location IS NOT NULL
+                  AND ST_DWithin(
+                        tl.location::geography,
+                        ST_SetSRID(ST_MakePoint(:tempLng, :tempLat), 4326)::geography,
+                        :radiusMeters
+                      )
+              )
+          )
+        """, nativeQuery = true)
+    Page<UUID> findLifeThreateningTicketIdsByHomeOrTempLocation(
+            @Param("hasHomeWard") boolean hasHomeWard,
+            @Param("homeWardPattern") String homeWardPattern,
+            @Param("homeWardCandidates") java.util.Collection<String> homeWardCandidates,
+            @Param("homeProvince") String homeProvince,
+            @Param("hasTempWard") boolean hasTempWard,
+            @Param("tempWardPattern") String tempWardPattern,
+            @Param("tempWardCandidates") java.util.Collection<String> tempWardCandidates,
+            @Param("tempProvince") String tempProvince,
+            @Param("hasTempCoords") boolean hasTempCoords,
+            @Param("tempLat") double tempLat,
+            @Param("tempLng") double tempLng,
+            @Param("radiusMeters") double radiusMeters,
+            @Param("statuses") java.util.Collection<String> statuses,
             Pageable pageable
     );
 
@@ -618,6 +769,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
                             OR LOWER(ab.ward) = LOWER(CONCAT('Phường ', :wardPattern))
                             OR LOWER(ab.ward) = LOWER(CONCAT('Xã ', :wardPattern))
                             OR LOWER(ab.ward) = LOWER(CONCAT('Thị trấn ', :wardPattern))
+                            OR LOWER(ab.ward) = LOWER(CONCAT('Đặc khu ', :wardPattern))
                         )
                         AND (:province IS NULL OR :province = '' OR LOWER(ab.province) LIKE LOWER(CONCAT('%', :province, '%')))
                         AND function('ST_Contains', ab.geom, tl.location) = true

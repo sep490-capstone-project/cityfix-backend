@@ -57,6 +57,15 @@ class UserServiceImplTest {
     @Mock
     private EmailService emailService;
 
+    @Mock
+    private com.cityfix.backend.repository.UserTemporaryAddressRepository userTemporaryAddressRepository;
+
+    @Mock
+    private LocationService locationService;
+
+    @Mock
+    private com.cityfix.backend.config.LocationProperties locationProperties;
+
     @InjectMocks
     private UserServiceImpl userService;
 
@@ -959,5 +968,247 @@ class UserServiceImplTest {
 
         verify(tokenService).blacklistToken("access-token-123");
         verify(tokenService).revokeRefreshToken("refresh-token-456");
+    }
+
+    @Test
+    @DisplayName("updateTemporaryLocation_within100mAndWithin5Min_skipsPostGisAndDbWrite")
+    void updateTemporaryLocation_within100mAndWithin5Min_skipsPostGisAndDbWrite() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        mockUser.getEmail(), null, java.util.Collections.emptyList()
+                )
+        );
+        try {
+            when(userRepository.findByEmailAndIsDeletedFalse(mockUser.getEmail())).thenReturn(Optional.of(mockUser));
+            when(locationProperties.getMinUpdateDistanceMeters()).thenReturn(100.0);
+            when(locationProperties.getMinUpdateIntervalMinutes()).thenReturn(5L);
+
+            LocalDateTime twoMinsAgo = LocalDateTime.now().minusMinutes(2);
+            com.cityfix.backend.model.entity.UserTemporaryAddress existing =
+                    com.cityfix.backend.model.entity.UserTemporaryAddress.builder()
+                            .userId(mockUser.getUserId())
+                            .latitude(10.7769)
+                            .longitude(106.7009)
+                            .province("Thành phố Hồ Chí Minh")
+                            .ward("Phường Bến Nghé")
+                            .updatedAt(twoMinsAgo)
+                            .build();
+            when(userTemporaryAddressRepository.findById(mockUser.getUserId())).thenReturn(Optional.of(existing));
+
+            com.cityfix.backend.model.dto.request.UpdateTemporaryLocationRequest req =
+                    com.cityfix.backend.model.dto.request.UpdateTemporaryLocationRequest.builder()
+                            .latitude(10.7770) // ~11m away
+                            .longitude(106.7009)
+                            .build();
+
+            com.cityfix.backend.model.dto.response.TemporaryLocationResponse response = userService.updateTemporaryLocation(req);
+
+            assertThat(response.isUpdated()).isFalse();
+            assertThat(response.getWard()).isEqualTo("Phường Bến Nghé");
+            verify(locationService, never()).getBoundaryFromCoordinates(any(), any());
+            verify(userTemporaryAddressRepository, never()).upsertTemporaryLocation(any(), any(), any(), any(), any(), any());
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    @DisplayName("updateTemporaryLocation_movedOver100m_queriesBoundaryAndUpserts")
+    void updateTemporaryLocation_movedOver100m_queriesBoundaryAndUpserts() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        mockUser.getEmail(), null, java.util.Collections.emptyList()
+                )
+        );
+        try {
+            when(userRepository.findByEmailAndIsDeletedFalse(mockUser.getEmail())).thenReturn(Optional.of(mockUser));
+            when(locationProperties.getMinUpdateDistanceMeters()).thenReturn(100.0);
+            when(locationProperties.getMinUpdateIntervalMinutes()).thenReturn(5L);
+
+            com.cityfix.backend.model.entity.UserTemporaryAddress existing =
+                    com.cityfix.backend.model.entity.UserTemporaryAddress.builder()
+                            .userId(mockUser.getUserId())
+                            .latitude(10.7769)
+                            .longitude(106.7009)
+                            .updatedAt(LocalDateTime.now().minusMinutes(1))
+                            .build();
+            when(userTemporaryAddressRepository.findById(mockUser.getUserId())).thenReturn(Optional.of(existing));
+            when(locationService.getBoundaryFromCoordinates(10.7800, 106.7009))
+                    .thenReturn(com.cityfix.backend.model.dto.response.LocationBoundary.builder()
+                            .province("Thành phố Hồ Chí Minh")
+                            .ward("Đặc khu Côn Đảo")
+                            .build());
+
+            com.cityfix.backend.model.dto.request.UpdateTemporaryLocationRequest req =
+                    com.cityfix.backend.model.dto.request.UpdateTemporaryLocationRequest.builder()
+                            .latitude(10.7800) // ~345m away
+                            .longitude(106.7009)
+                            .build();
+
+            com.cityfix.backend.model.dto.response.TemporaryLocationResponse response = userService.updateTemporaryLocation(req);
+
+            assertThat(response.isUpdated()).isTrue();
+            assertThat(response.getWard()).isEqualTo("Đặc khu Côn Đảo");
+            verify(userTemporaryAddressRepository, times(1)).upsertTemporaryLocation(
+                    eq(mockUser.getUserId()), eq(10.7800), eq(106.7009),
+                    eq("Thành phố Hồ Chí Minh"), eq("Đặc khu Côn Đảo"), any(LocalDateTime.class)
+            );
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    @DisplayName("updateTemporaryLocation_outsideBoundary_savesNullWardAndProvinceWithCoordinates")
+    void updateTemporaryLocation_outsideBoundary_savesNullWardAndProvinceWithCoordinates() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        mockUser.getEmail(), null, java.util.Collections.emptyList()
+                )
+        );
+        try {
+            when(userRepository.findByEmailAndIsDeletedFalse(mockUser.getEmail())).thenReturn(Optional.of(mockUser));
+            when(locationProperties.getMinUpdateDistanceMeters()).thenReturn(100.0);
+            when(locationProperties.getMinUpdateIntervalMinutes()).thenReturn(5L);
+            when(userTemporaryAddressRepository.findById(mockUser.getUserId())).thenReturn(Optional.empty());
+            when(locationService.getBoundaryFromCoordinates(10.0, 107.5)).thenReturn(null);
+
+            com.cityfix.backend.model.dto.request.UpdateTemporaryLocationRequest req =
+                    com.cityfix.backend.model.dto.request.UpdateTemporaryLocationRequest.builder()
+                            .latitude(10.0)
+                            .longitude(107.5)
+                            .build();
+
+            com.cityfix.backend.model.dto.response.TemporaryLocationResponse response = userService.updateTemporaryLocation(req);
+
+            assertThat(response.isUpdated()).isTrue();
+            assertThat(response.getProvince()).isNull();
+            assertThat(response.getWard()).isNull();
+            verify(userTemporaryAddressRepository, times(1)).upsertTemporaryLocation(
+                    eq(mockUser.getUserId()), eq(10.0), eq(107.5), isNull(), isNull(), any(LocalDateTime.class)
+            );
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    @DisplayName("updateMyProfile_sameEmailAfterNormalization_updatesProfileWithoutRevokingTokens")
+    void updateMyProfile_sameEmailAfterNormalization_updatesProfileWithoutRevokingTokens() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        mockUser.getEmail(), null, java.util.Collections.emptyList()
+                )
+        );
+        try {
+            when(userRepository.findByEmailAndIsDeletedFalse(mockUser.getEmail())).thenReturn(Optional.of(mockUser));
+            com.cityfix.backend.model.dto.response.UserProfileResponse expectedResp =
+                    com.cityfix.backend.model.dto.response.UserProfileResponse.builder()
+                            .userId(mockUser.getUserId())
+                            .email(mockUser.getEmail())
+                            .fullName("Nguyen Van Updated")
+                            .build();
+            when(userMapper.toUserProfileResponse(mockUser)).thenReturn(expectedResp);
+
+            com.cityfix.backend.model.dto.request.UpdateProfileRequest req =
+                    com.cityfix.backend.model.dto.request.UpdateProfileRequest.builder()
+                            .email("  NGUYENVANA@GMAIL.COM  ")
+                            .fullName("Nguyen Van Updated")
+                            .address("456 Le Loi")
+                            .province("TP.HCM")
+                            .ward("Phường Bến Thành")
+                            .build();
+
+            com.cityfix.backend.model.dto.response.UserProfileResponse result = userService.updateMyProfile(req);
+
+            assertThat(result.getEmail()).isEqualTo("nguyenvana@gmail.com");
+            verify(userRepository, times(1)).save(mockUser);
+            verifyNoInteractions(tokenService);
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    @DisplayName("updateMyProfile_newValidEmail_updatesEmailAndRevokesRefreshAndBlacklistsAccessToken")
+    void updateMyProfile_newValidEmail_updatesEmailAndRevokesRefreshAndBlacklistsAccessToken() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        mockUser.getEmail(), null, java.util.Collections.emptyList()
+                )
+        );
+        org.springframework.mock.web.MockHttpServletRequest httpRequest = new org.springframework.mock.web.MockHttpServletRequest();
+        httpRequest.addHeader("Authorization", "Bearer current-access-token-xyz");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(httpRequest)
+        );
+        try {
+            when(userRepository.findByEmailAndIsDeletedFalse("nguyenvana@gmail.com")).thenReturn(Optional.of(mockUser));
+            when(userRepository.findByEmailAndIsDeletedFalse("newemail@gmail.com")).thenReturn(Optional.empty());
+            when(userMapper.toUserProfileResponse(mockUser)).thenAnswer(inv ->
+                    com.cityfix.backend.model.dto.response.UserProfileResponse.builder()
+                            .userId(mockUser.getUserId())
+                            .email(mockUser.getEmail())
+                            .build()
+            );
+
+            com.cityfix.backend.model.dto.request.UpdateProfileRequest req =
+                    com.cityfix.backend.model.dto.request.UpdateProfileRequest.builder()
+                            .email("  NewEmail@Gmail.com ")
+                            .fullName("Nguyen Van B")
+                            .address("456 Le Loi")
+                            .province("TP.HCM")
+                            .ward("Phường Bến Thành")
+                            .build();
+
+            com.cityfix.backend.model.dto.response.UserProfileResponse result = userService.updateMyProfile(req);
+
+            assertThat(mockUser.getEmail()).isEqualTo("newemail@gmail.com");
+            assertThat(result.getEmail()).isEqualTo("newemail@gmail.com");
+            verify(userRepository, times(1)).save(mockUser);
+            verify(tokenService, times(1)).revokeAllRefreshTokens(mockUser.getUserId());
+            verify(tokenService, times(1)).blacklistToken("current-access-token-xyz");
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
+    @DisplayName("updateMyProfile_duplicateEmailBelongingToAnotherUser_throwsEmailAlreadyExistsWithoutSavingOrRevoking")
+    void updateMyProfile_duplicateEmailBelongingToAnotherUser_throwsEmailAlreadyExistsWithoutSavingOrRevoking() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext().setAuthentication(
+                new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        mockUser.getEmail(), null, java.util.Collections.emptyList()
+                )
+        );
+        try {
+            User anotherUser = new User();
+            anotherUser.setUserId(UUID.randomUUID());
+            anotherUser.setEmail("taken@gmail.com");
+
+            when(userRepository.findByEmailAndIsDeletedFalse("nguyenvana@gmail.com")).thenReturn(Optional.of(mockUser));
+            when(userRepository.findByEmailAndIsDeletedFalse("taken@gmail.com")).thenReturn(Optional.of(anotherUser));
+
+            com.cityfix.backend.model.dto.request.UpdateProfileRequest req =
+                    com.cityfix.backend.model.dto.request.UpdateProfileRequest.builder()
+                            .email("Taken@Gmail.com")
+                            .fullName("Nguyen Van B")
+                            .address("456 Le Loi")
+                            .province("TP.HCM")
+                            .ward("Phường Bến Thành")
+                            .build();
+
+            assertThatThrownBy(() -> userService.updateMyProfile(req))
+                    .isInstanceOf(AppException.class)
+                    .extracting(e -> ((AppException) e).getErrorCode())
+                    .isEqualTo(ErrorCode.EMAIL_ALREADY_EXISTS);
+
+            assertThat(mockUser.getEmail()).isEqualTo("nguyenvana@gmail.com");
+            verify(userRepository, never()).save(any());
+            verifyNoInteractions(tokenService);
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
     }
 }
