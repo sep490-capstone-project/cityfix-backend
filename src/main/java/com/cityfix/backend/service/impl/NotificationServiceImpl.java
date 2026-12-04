@@ -39,7 +39,6 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -88,15 +87,9 @@ public class NotificationServiceImpl implements NotificationService {
     private final ApplicationEventPublisher eventPublisher;
 
     private User getCurrentUser() {
-        Object principal = SecurityContextHolder.getContext().getAuthentication() != null
-                ? SecurityContextHolder.getContext().getAuthentication().getPrincipal()
-                : null;
-        if (principal instanceof User user && user.getUserId() != null) {
-            return user;
-        }
-
         String email = SecurityUtils.getCurrentUserEmail();
-        return userRepository.findByEmail(email)
+        return userRepository.findByEmailAndIsDeletedFalse(email)
+                .or(() -> userRepository.findByEmail(email))
                 .or(SecurityUtils::getCurrentUserPrincipal)
                 .orElseThrow(() -> new AppException(ErrorCode.ACCOUNT_NOT_FOUND));
     }
@@ -125,6 +118,17 @@ public class NotificationServiceImpl implements NotificationService {
             }
         }
         return dept.getDepartmentId();
+    }
+
+    private UUID extractDirectDepartmentId(User user) {
+        if (user == null) {
+            return null;
+        }
+        try {
+            return extractDepartmentId(user.getDepartment());
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private Set<UUID> resolveUserDepartmentIds(User user, List<String> departmentNamesOut) {
@@ -184,7 +188,7 @@ public class NotificationServiceImpl implements NotificationService {
             }
         }
 
-        UUID directDeptId = extractDepartmentId(staff.getDepartment());
+        UUID directDeptId = extractDirectDepartmentId(staff);
         if (directDeptId != null) {
             Optional<Department> deptOpt = departmentRepository.findById(directDeptId);
             if (deptOpt.isPresent()) {
@@ -849,7 +853,7 @@ public class NotificationServiceImpl implements NotificationService {
             }
         }
 
-        UUID directDeptId = extractDepartmentId(staff.getDepartment());
+        UUID directDeptId = extractDirectDepartmentId(staff);
         if (directDeptId != null) {
             departmentRepository.findById(directDeptId)
                     .filter(dept -> !Boolean.TRUE.equals(dept.isDeleted()))
@@ -960,6 +964,9 @@ public class NotificationServiceImpl implements NotificationService {
 
         String title = request.getTitle() != null ? request.getTitle().trim() : "";
         String formattedTitle = title.startsWith("[") ? title : "[Yêu cầu từ cán bộ] " + title;
+        if (formattedTitle.length() > 255) {
+            formattedTitle = formattedTitle.substring(0, 255);
+        }
 
         String deptInfo = !departmentNames.isEmpty() ? String.join(", ", departmentNames) : "Không xác định";
         StringBuilder sb = new StringBuilder();

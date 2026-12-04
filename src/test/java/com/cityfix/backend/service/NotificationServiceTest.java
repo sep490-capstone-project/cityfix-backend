@@ -1435,4 +1435,139 @@ class NotificationServiceTest {
             assertThat(n.getContent()).doesNotContain("bị khóa");
         });
     }
+
+    private List<com.cityfix.backend.model.entity.UserDepartment> detachedLazyUserDepartments() {
+        return new java.util.AbstractList<>() {
+            @Override
+            public com.cityfix.backend.model.entity.UserDepartment get(int index) {
+                throw new org.hibernate.LazyInitializationException("could not initialize proxy - no Session");
+            }
+
+            @Override
+            public int size() {
+                throw new org.hibernate.LazyInitializationException("could not initialize proxy - no Session");
+            }
+
+            @Override
+            public boolean isEmpty() {
+                throw new org.hibernate.LazyInitializationException("could not initialize proxy - no Session");
+            }
+        };
+    }
+
+    @Test
+    @DisplayName("sendStaffRequestToManager_withDetachedStaffLazyUserDepartments_succeedsWithoutLazyInitException")
+    void sendStaffRequestToManager_withDetachedStaffLazyUserDepartments_succeedsWithoutLazyInitException() {
+        User detachedStaff = User.builder()
+                .userId(UUID.randomUUID())
+                .fullName("Nhân Viên Detached")
+                .email("detached.staff@cityfix.com")
+                .role(new Role(UUID.randomUUID(), "STAFF"))
+                .status(UserStatus.ACTIVE)
+                .build();
+        detachedStaff.setUserDepartments(detachedLazyUserDepartments());
+
+        TicketStep stepForDetachedStaff = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(stepDef)
+                .assignee(detachedStaff)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .build();
+
+        mockCurrentUser(detachedStaff);
+        when(userDepartmentRepository.findDepartmentsByUserId(detachedStaff.getUserId())).thenReturn(List.of(department));
+        when(userDepartmentRepository.findActiveManagersByDepartmentIds(any())).thenReturn(List.of(manager1));
+        when(ticketStepRepository.findById(stepForDetachedStaff.getId())).thenReturn(Optional.of(stepForDetachedStaff));
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CreateStaffRequest request = CreateStaffRequest.builder()
+                .ticketId(ticket.getTicketId())
+                .stepId(stepForDetachedStaff.getId())
+                .title("Đề xuất gia hạn thời gian xử lý sự cố")
+                .content("Do địa hình ngập úng nghiêm trọng cần xin thêm thiết bị hỗ trợ.")
+                .build();
+
+        StaffRequestResponse response = notificationService.sendStaffRequestToManager(request);
+
+        assertThat(response).isNotNull();
+        assertThat(response.getTicketId()).isEqualTo(ticket.getTicketId());
+        assertThat(response.getStepId()).isEqualTo(stepForDetachedStaff.getId());
+        assertThat(response.getRecipientManagerIds()).containsExactly(manager1.getUserId());
+        assertThat(detachedStaff.getDepartment()).isNull();
+    }
+
+    @Test
+    @DisplayName("sendStaffRequestToManager_prefersManagedUserFromRepositoryOverDetachedPrincipal")
+    void sendStaffRequestToManager_prefersManagedUserFromRepositoryOverDetachedPrincipal() {
+        User detachedPrincipal = User.builder()
+                .userId(staff.getUserId())
+                .fullName(staff.getFullName())
+                .email(staff.getEmail())
+                .role(staff.getRole())
+                .status(UserStatus.ACTIVE)
+                .build();
+        detachedPrincipal.setUserDepartments(detachedLazyUserDepartments());
+
+        mockCurrentUser(detachedPrincipal);
+        when(userRepository.findByEmailAndIsDeletedFalse(staff.getEmail())).thenReturn(Optional.of(staff));
+        when(userDepartmentRepository.findDepartmentsByUserId(staff.getUserId())).thenReturn(List.of(department));
+        when(departmentRepository.findById(department.getDepartmentId())).thenReturn(Optional.of(department));
+        when(userDepartmentRepository.findActiveManagersByDepartmentIds(any())).thenReturn(List.of(manager1));
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CreateStaffRequest request = CreateStaffRequest.builder()
+                .title("Yêu cầu từ managed user")
+                .content("Nội dung yêu cầu")
+                .build();
+
+        StaffRequestResponse response = notificationService.sendStaffRequestToManager(request);
+
+        assertThat(response).isNotNull();
+        assertThat(response.getRecipientManagerIds()).containsExactly(manager1.getUserId());
+        verify(userRepository).findByEmailAndIsDeletedFalse(staff.getEmail());
+    }
+
+    @Test
+    @DisplayName("sendStaffRequestToManager_longTitle_truncatesFormattedTitleTo255Chars")
+    void sendStaffRequestToManager_longTitle_truncatesFormattedTitleTo255Chars() {
+        mockCurrentUser(staff);
+        when(userDepartmentRepository.findDepartmentsByUserId(staff.getUserId())).thenReturn(List.of(department));
+        when(departmentRepository.findById(department.getDepartmentId())).thenReturn(Optional.of(department));
+        when(userDepartmentRepository.findActiveManagersByDepartmentIds(any())).thenReturn(List.of(manager1));
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        String longTitle = "A".repeat(255);
+        CreateStaffRequest request = CreateStaffRequest.builder()
+                .title(longTitle)
+                .content("Nội dung kiểm tra giới hạn độ dài tiêu đề")
+                .build();
+
+        StaffRequestResponse response = notificationService.sendStaffRequestToManager(request);
+
+        assertThat(response.getTitle()).startsWith("[Yêu cầu từ cán bộ] ");
+        assertThat(response.getTitle()).hasSize(255);
+    }
+
+    @Test
+    @DisplayName("notifyStepStarted_withDetachedStaffLazyUserDepartments_resolvesManagersViaRepository")
+    void notifyStepStarted_withDetachedStaffLazyUserDepartments_resolvesManagersViaRepository() {
+        User detachedStaff = User.builder()
+                .userId(UUID.randomUUID())
+                .fullName("Nhân Viên Detached")
+                .email("detached.step@cityfix.com")
+                .role(new Role(UUID.randomUUID(), "STAFF"))
+                .status(UserStatus.ACTIVE)
+                .build();
+        detachedStaff.setUserDepartments(detachedLazyUserDepartments());
+
+        when(ticketVoteRepository.findUpvotersByTicketId(ticket.getTicketId())).thenReturn(Collections.emptyList());
+        when(userDepartmentRepository.findDepartmentsByUserId(detachedStaff.getUserId())).thenReturn(List.of(department));
+        when(userDepartmentRepository.findActiveManagersByDepartmentIds(any())).thenReturn(List.of(manager1));
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        notificationService.notifyStepStarted(ticketStep, detachedStaff);
+
+        verify(notificationRepository, times(2)).save(any(Notification.class));
+    }
 }

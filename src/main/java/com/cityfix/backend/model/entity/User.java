@@ -3,6 +3,7 @@ package com.cityfix.backend.model.entity;
 import com.cityfix.backend.model.enums.UserStatus;
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.LazyInitializationException;
 
 import java.security.Principal;
 import java.util.ArrayList;
@@ -144,20 +145,24 @@ public class User extends BaseEntity implements Principal {
     // ─── Convenience In-Memory Helpers for N-N UserDepartment ─────────────────
 
     public Department getDepartment() {
-        if (this.userDepartments == null || this.userDepartments.isEmpty()) {
+        try {
+            if (this.userDepartments == null || this.userDepartments.isEmpty()) {
+                return null;
+            }
+            for (UserDepartment ud : this.userDepartments) {
+                if (ud != null && ud.getDepartment() != null && !ud.getDepartment().isDeleted()) {
+                    return ud.getDepartment();
+                }
+            }
+            for (UserDepartment ud : this.userDepartments) {
+                if (ud != null && ud.getDepartment() != null) {
+                    return ud.getDepartment();
+                }
+            }
+            return null;
+        } catch (LazyInitializationException ignored) {
             return null;
         }
-        for (UserDepartment ud : this.userDepartments) {
-            if (ud != null && ud.getDepartment() != null && !ud.getDepartment().isDeleted()) {
-                return ud.getDepartment();
-            }
-        }
-        for (UserDepartment ud : this.userDepartments) {
-            if (ud != null && ud.getDepartment() != null) {
-                return ud.getDepartment();
-            }
-        }
-        return null;
     }
 
     public void setDepartment(Department department) {
