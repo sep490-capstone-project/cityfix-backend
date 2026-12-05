@@ -70,7 +70,7 @@ class AdminUserServiceImplTest {
                 .roleId(roleId)
                 .email("test@example.com")
                 .phoneNumber("0901234567")
-                .password("password123")
+                .password("Password@123")
                 .fullName("Test User")
                 .province("Province")
                 .ward("Ward")
@@ -144,7 +144,7 @@ class AdminUserServiceImplTest {
                 .roleId(roleId)
                 .email("staff@example.com")
                 .phoneNumber("0901234568")
-                .password("password123")
+                .password("Password@123")
                 .fullName("Staff User")
                 .departmentIds(List.of(deptId1, deptId2))
                 .status(UserStatus.ACTIVE)
@@ -160,7 +160,7 @@ class AdminUserServiceImplTest {
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(staffRole));
         when(userRepository.findByEmailAndIsDeletedFalse("staff@example.com")).thenReturn(Optional.empty());
         when(userRepository.findByPhoneNumberAndIsDeletedFalse("0901234568")).thenReturn(Optional.empty());
-        when(passwordEncoder.encode("password123")).thenReturn("hashedpassword");
+        when(passwordEncoder.encode("Password@123")).thenReturn("hashedpassword");
         when(userRepository.save(any(User.class))).thenReturn(staffUser);
         when(departmentRepository.findAllById(any())).thenReturn(List.of(d1, d2));
         when(userDepartmentRepository.findDepartmentsByUserId(userId)).thenReturn(List.of(d1, d2));
@@ -278,7 +278,7 @@ class AdminUserServiceImplTest {
                 .roleId(roleId)
                 .email("test@example.com")
                 .phoneNumber("0901234567")
-                .password("newpassword")
+                .password("NewPass@1234")
                 .fullName("Test User")
                 .departmentIds(List.of(deptId))
                 .status(UserStatus.ACTIVE)
@@ -288,7 +288,7 @@ class AdminUserServiceImplTest {
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(staffRole));
         when(userRepository.findByEmailAndIsDeletedFalse(req.getEmail())).thenReturn(Optional.empty());
         when(userRepository.findByPhoneNumberAndIsDeletedFalse(req.getPhoneNumber())).thenReturn(Optional.empty());
-        when(passwordEncoder.encode("newpassword")).thenReturn("newhashedpassword");
+        when(passwordEncoder.encode("NewPass@1234")).thenReturn("newhashedpassword");
         when(userRepository.save(any(User.class))).thenReturn(user);
         when(departmentRepository.findAllById(any())).thenReturn(List.of(dept));
         when(userDepartmentRepository.findByUserUserId(userId)).thenReturn(List.of(oldUd));
@@ -338,7 +338,7 @@ class AdminUserServiceImplTest {
                 .roleId(roleId)
                 .email("manager@example.com")
                 .phoneNumber("0901234569")
-                .password("password123")
+                .password("Password@123")
                 .fullName("Manager User")
                 .departmentIds(List.of(deptId))
                 .status(UserStatus.ACTIVE)
@@ -354,7 +354,7 @@ class AdminUserServiceImplTest {
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(managerRole));
         when(userRepository.findByEmailAndIsDeletedFalse("manager@example.com")).thenReturn(Optional.empty());
         when(userRepository.findByPhoneNumberAndIsDeletedFalse("0901234569")).thenReturn(Optional.empty());
-        when(passwordEncoder.encode("password123")).thenReturn("hashedpassword");
+        when(passwordEncoder.encode("Password@123")).thenReturn("hashedpassword");
         when(userRepository.save(any(User.class))).thenReturn(managerUser);
         when(departmentRepository.findAllById(any())).thenReturn(List.of(dept));
         when(userDepartmentRepository.findDepartmentsByUserId(userId)).thenReturn(List.of(dept));
@@ -448,5 +448,76 @@ class AdminUserServiceImplTest {
                 .isEqualTo(com.cityfix.backend.exception.ErrorCode.ACCOUNT_NOT_FOUND);
 
         verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createUser_weakPasswordFailsRegex_throwsValidationError")
+    void createUser_weakPasswordFailsRegex_throwsValidationError() {
+        AdminUserRequest weakPwdRequest = AdminUserRequest.builder()
+                .roleId(roleId)
+                .email("Vanc@gmail.com")
+                .phoneNumber("0901234567")
+                .password("weak123")
+                .fullName("Van C")
+                .province("TP. Hồ Chí Minh")
+                .ward("Phường Bến Nghé")
+                .address("123 Lê Lợi")
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));
+        when(userRepository.findByEmailAndIsDeletedFalse("vanc@gmail.com")).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumberAndIsDeletedFalse("0901234567")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> adminUserService.createUser(weakPwdRequest))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(com.cityfix.backend.exception.ErrorCode.VALIDATION_ERROR);
+
+        verify(passwordEncoder, never()).encode(any());
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createUser_uppercaseEmailAndStrongPassword_normalizesEmailAndEncodesPasswordOnceWithBCrypt")
+    void createUser_uppercaseEmailAndStrongPassword_normalizesEmailAndEncodesPasswordOnceWithBCrypt() {
+        org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder realEncoder =
+                new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder();
+        String rawPassword = "StrongPass@2026";
+
+        AdminUserRequest req = AdminUserRequest.builder()
+                .roleId(roleId)
+                .email("  Vanc@Gmail.COM  ")
+                .phoneNumber("0909888777")
+                .password(rawPassword)
+                .fullName("Van C")
+                .province("TP. Hồ Chí Minh")
+                .ward("Phường Bến Nghé")
+                .address("123 Lê Lợi")
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));
+        when(userRepository.findByEmailAndIsDeletedFalse("vanc@gmail.com")).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumberAndIsDeletedFalse("0909888777")).thenReturn(Optional.empty());
+        when(passwordEncoder.encode(rawPassword)).thenAnswer(inv -> realEncoder.encode(inv.getArgument(0)));
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setUserId(userId);
+            return u;
+        });
+        when(userDepartmentRepository.findDepartmentsByUserId(userId)).thenReturn(List.of());
+
+        AdminUserResponse response = adminUserService.createUser(req);
+
+        org.mockito.ArgumentCaptor<User> captor = org.mockito.ArgumentCaptor.forClass(User.class);
+        verify(userRepository, times(1)).save(captor.capture());
+        verify(passwordEncoder, times(1)).encode(rawPassword);
+
+        User saved = captor.getValue();
+        assertThat(saved.getEmail()).isEqualTo("vanc@gmail.com");
+        assertThat(response.getEmail()).isEqualTo("vanc@gmail.com");
+        assertThat(saved.getPasswordHash()).isNotEqualTo(rawPassword);
+        assertThat(realEncoder.matches(rawPassword, saved.getPasswordHash())).isTrue();
     }
 }

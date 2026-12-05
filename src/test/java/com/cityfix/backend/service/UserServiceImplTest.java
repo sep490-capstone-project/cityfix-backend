@@ -66,6 +66,9 @@ class UserServiceImplTest {
     @Mock
     private com.cityfix.backend.config.LocationProperties locationProperties;
 
+    @Mock
+    private LoginAttemptService loginAttemptService;
+
     @InjectMocks
     private UserServiceImpl userService;
 
@@ -1210,5 +1213,190 @@ class UserServiceImplTest {
         } finally {
             org.springframework.security.core.context.SecurityContextHolder.clearContext();
         }
+    }
+
+    @Test
+    @DisplayName("registerUser_uppercaseAndWhitespaceEmail_savesAndReturnsLowercaseEmail")
+    void registerUser_uppercaseAndWhitespaceEmail_savesAndReturnsLowercaseEmail() {
+        com.cityfix.backend.model.entity.Role residentRole =
+                new com.cityfix.backend.model.entity.Role(UUID.randomUUID(), "RESIDENT");
+        when(roleRepository.findByRoleName("RESIDENT")).thenReturn(Optional.of(residentRole));
+        when(passwordEncoder.encode(anyString())).thenReturn("encodedPwd");
+
+        // Case 1: "Vanc@gmail.com"
+        UserRegisterRequest req1 = UserRegisterRequest.builder()
+                .email("Vanc@gmail.com")
+                .password("Password@123")
+                .fullName("Van C")
+                .phoneNumber("0901111111")
+                .build();
+        User mappedUser1 = new User();
+        mappedUser1.setUserId(UUID.randomUUID());
+        mappedUser1.setEmail("Vanc@gmail.com"); // Giả lập mapper chưa lowercase để kiểm tra Service vẫn ép lowercase
+        when(userRepository.findByEmail("vanc@gmail.com")).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber("0901111111")).thenReturn(Optional.empty());
+        when(userMapper.toUser(req1)).thenReturn(mappedUser1);
+        when(userMapper.toCustomerRegisterResponse(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            return UserRegisterResponse.builder().id(u.getUserId()).email(u.getEmail()).build();
+        });
+
+        UserRegisterResponse resp1 = userService.registerUser(req1);
+
+        org.mockito.ArgumentCaptor<User> userCaptor1 = org.mockito.ArgumentCaptor.forClass(User.class);
+        verify(userRepository).save(userCaptor1.capture());
+        assertThat(userCaptor1.getValue().getEmail()).isEqualTo("vanc@gmail.com");
+        assertThat(resp1.getEmail()).isEqualTo("vanc@gmail.com");
+
+        // Case 2: "  VanD@Gmail.COM  "
+        UserRegisterRequest req2 = UserRegisterRequest.builder()
+                .email("  VanD@Gmail.COM  ")
+                .password("Password@123")
+                .fullName("Van D")
+                .phoneNumber("0902222222")
+                .build();
+        User mappedUser2 = new User();
+        mappedUser2.setUserId(UUID.randomUUID());
+        mappedUser2.setEmail("  VanD@Gmail.COM  ");
+        when(userRepository.findByEmail("vand@gmail.com")).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber("0902222222")).thenReturn(Optional.empty());
+        when(userMapper.toUser(req2)).thenReturn(mappedUser2);
+
+        UserRegisterResponse resp2 = userService.registerUser(req2);
+
+        org.mockito.ArgumentCaptor<User> userCaptor2 = org.mockito.ArgumentCaptor.forClass(User.class);
+        verify(userRepository, times(2)).save(userCaptor2.capture());
+        assertThat(userCaptor2.getAllValues().get(1).getEmail()).isEqualTo("vand@gmail.com");
+        assertThat(resp2.getEmail()).isEqualTo("vand@gmail.com");
+    }
+
+    @Test
+    @DisplayName("registerUser_existingLowercaseEmailSubmittedInUppercase_throwsEmailAlreadyExists")
+    void registerUser_existingLowercaseEmailSubmittedInUppercase_throwsEmailAlreadyExists() {
+        User existing = new User();
+        existing.setUserId(UUID.randomUUID());
+        existing.setEmail("vanc@gmail.com");
+        existing.setDeleted(false);
+
+        when(userRepository.findByEmail("vanc@gmail.com")).thenReturn(Optional.of(existing));
+
+        UserRegisterRequest req = UserRegisterRequest.builder()
+                .email("VANC@gmail.com")
+                .password("Password@123")
+                .fullName("Van C")
+                .phoneNumber("0903333333")
+                .build();
+
+        assertThatThrownBy(() -> userService.registerUser(req))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.EMAIL_ALREADY_EXISTS);
+
+        verify(userRepository).findByEmail("vanc@gmail.com");
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("login_uppercaseEmail_queriesLowercaseAndReturnsTokens")
+    void login_uppercaseEmail_queriesLowercaseAndReturnsTokens() {
+        User user = new User();
+        user.setUserId(UUID.randomUUID());
+        user.setEmail("vanc@gmail.com");
+        user.setPasswordHash("encodedPwd");
+        user.setStatus(UserStatus.ACTIVE);
+        user.setRole(new com.cityfix.backend.model.entity.Role(UUID.randomUUID(), "RESIDENT"));
+
+        when(userRepository.findByEmailAndIsDeletedFalse("vanc@gmail.com")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("Password@123", "encodedPwd")).thenReturn(true);
+        when(tokenService.generateAccessToken(user)).thenReturn("access-token-vanc");
+        when(tokenService.generateRefreshToken(user)).thenReturn("refresh-token-vanc");
+
+        LoginRequest loginReq = LoginRequest.builder()
+                .email("Vanc@gmail.com")
+                .password("Password@123")
+                .build();
+
+        LoginResponse response = userService.login(loginReq);
+
+        verify(userRepository).findByEmailAndIsDeletedFalse("vanc@gmail.com");
+        verify(loginAttemptService).resetAttempts("vanc@gmail.com");
+        assertThat(response.getAccessToken()).isEqualTo("access-token-vanc");
+        assertThat(response.getRefreshToken()).isEqualTo("refresh-token-vanc");
+    }
+
+    @Test
+    @DisplayName("login_wrongPasswordFirstAttempt_throwsInvalidPasswordWithRemainingAttempts")
+    void login_wrongPasswordFirstAttempt_throwsInvalidPasswordWithRemainingAttempts() {
+        when(loginAttemptService.getLockRemainingSeconds("vanc@gmail.com")).thenReturn(0L);
+        when(userRepository.findByEmailAndIsDeletedFalse("vanc@gmail.com")).thenReturn(Optional.of(mockUser));
+        when(passwordEncoder.matches("WrongPass@1", mockUser.getPasswordHash())).thenReturn(false);
+        when(loginAttemptService.recordFailedAttempt("vanc@gmail.com"))
+                .thenReturn(new LoginAttemptService.FailedAttemptResult(false, 4, 5, 2L));
+
+        LoginRequest req = LoginRequest.builder()
+                .email("Vanc@gmail.com")
+                .password("WrongPass@1")
+                .build();
+
+        assertThatThrownBy(() -> userService.login(req))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> {
+                    AppException appEx = (AppException) ex;
+                    assertThat(appEx.getErrorCode()).isEqualTo(ErrorCode.INVALID_PASSWORD);
+                    assertThat(appEx.getMessage()).isEqualTo("Sai mật khẩu. Bạn còn 4 lần thử.");
+                });
+
+        verify(loginAttemptService, times(1)).recordFailedAttempt("vanc@gmail.com");
+        verify(loginAttemptService, never()).resetAttempts(any());
+    }
+
+    @Test
+    @DisplayName("login_wrongPasswordFifthAttempt_throwsAccountTemporarilyLocked429")
+    void login_wrongPasswordFifthAttempt_throwsAccountTemporarilyLocked429() {
+        when(loginAttemptService.getLockRemainingSeconds("vanc@gmail.com")).thenReturn(0L);
+        when(userRepository.findByEmailAndIsDeletedFalse("vanc@gmail.com")).thenReturn(Optional.of(mockUser));
+        when(passwordEncoder.matches("WrongPass@5", mockUser.getPasswordHash())).thenReturn(false);
+        when(loginAttemptService.recordFailedAttempt("vanc@gmail.com"))
+                .thenReturn(new LoginAttemptService.FailedAttemptResult(true, 0, 5, 2L));
+
+        LoginRequest req = LoginRequest.builder()
+                .email("vanc@gmail.com")
+                .password("WrongPass@5")
+                .build();
+
+        assertThatThrownBy(() -> userService.login(req))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> {
+                    AppException appEx = (AppException) ex;
+                    assertThat(appEx.getErrorCode()).isEqualTo(ErrorCode.ACCOUNT_TEMPORARILY_LOCKED);
+                    assertThat(appEx.getErrorCode().getStatus()).isEqualTo(org.springframework.http.HttpStatus.TOO_MANY_REQUESTS);
+                    assertThat(appEx.getMessage()).isEqualTo("Bạn đã nhập sai mật khẩu 5 lần liên tiếp. Tài khoản tạm thời bị khóa trong 2 phút.");
+                });
+
+        verify(loginAttemptService, times(1)).recordFailedAttempt("vanc@gmail.com");
+        verify(tokenService, never()).generateAccessToken(any());
+    }
+
+    @Test
+    @DisplayName("login_whileTemporarilyLocked_throws429ImmediatelyWithoutQueryingDatabase")
+    void login_whileTemporarilyLocked_throws429ImmediatelyWithoutQueryingDatabase() {
+        when(loginAttemptService.getLockRemainingSeconds("vanc@gmail.com")).thenReturn(87L);
+
+        LoginRequest req = LoginRequest.builder()
+                .email("  Vanc@Gmail.com ")
+                .password("Password@123")
+                .build();
+
+        assertThatThrownBy(() -> userService.login(req))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> {
+                    AppException appEx = (AppException) ex;
+                    assertThat(appEx.getErrorCode()).isEqualTo(ErrorCode.ACCOUNT_TEMPORARILY_LOCKED);
+                    assertThat(appEx.getMessage())
+                            .isEqualTo("Tài khoản tạm thời bị khóa do nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau 87 giây.");
+                });
+
+        verifyNoInteractions(userRepository);
+        verifyNoInteractions(tokenService);
     }
 }

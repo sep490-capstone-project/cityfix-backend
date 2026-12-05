@@ -25,6 +25,7 @@ import com.cityfix.backend.repository.UserTemporaryAddressRepository;
 import com.cityfix.backend.repository.RoleRepository;
 import com.cityfix.backend.service.EmailService;
 import com.cityfix.backend.service.LocationService;
+import com.cityfix.backend.service.LoginAttemptService;
 import com.cityfix.backend.service.OtpService;
 import com.cityfix.backend.service.TokenService;
 import com.cityfix.backend.service.UserService;
@@ -60,6 +61,7 @@ public class UserServiceImpl implements UserService {
     private final UserTemporaryAddressRepository userTemporaryAddressRepository;
     private final LocationService locationService;
     private final LocationProperties locationProperties;
+    private final LoginAttemptService loginAttemptService;
 
     @Override
     @Transactional
@@ -173,14 +175,48 @@ public class UserServiceImpl implements UserService {
     @Override
     public LoginResponse login(LoginRequest request) {
         String normalizedEmail = normalizeEmail(request.getEmail());
+
+        if (loginAttemptService != null) {
+            long remainingLockSeconds = loginAttemptService.getLockRemainingSeconds(normalizedEmail);
+            if (remainingLockSeconds > 0) {
+                throw new AppException(
+                        ErrorCode.ACCOUNT_TEMPORARILY_LOCKED,
+                        "Tài khoản tạm thời bị khóa do nhập sai mật khẩu quá nhiều lần. Vui lòng thử lại sau "
+                                + remainingLockSeconds + " giây."
+                );
+            }
+        }
+
         User user = userRepository.findByEmailAndIsDeletedFalse(normalizedEmail)
                 .orElseThrow(() -> new AppException(ErrorCode.ACCOUNT_NOT_FOUND));
 
-        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
-            throw new AppException(ErrorCode.INVALID_PASSWORD);
-        }
         if (user.getStatus() == com.cityfix.backend.model.enums.UserStatus.BLOCKED) {
             throw new AppException(ErrorCode.ACCOUNT_BANNED);
+        }
+
+        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+            if (loginAttemptService != null) {
+                LoginAttemptService.FailedAttemptResult attemptResult = loginAttemptService.recordFailedAttempt(normalizedEmail);
+                if (attemptResult != null) {
+                    if (attemptResult.locked()) {
+                        throw new AppException(
+                                ErrorCode.ACCOUNT_TEMPORARILY_LOCKED,
+                                "Bạn đã nhập sai mật khẩu " + attemptResult.maxAttempts()
+                                        + " lần liên tiếp. Tài khoản tạm thời bị khóa trong "
+                                        + attemptResult.lockDurationMinutes() + " phút."
+                        );
+                    }
+                    throw new AppException(
+                            ErrorCode.INVALID_PASSWORD,
+                            "Sai mật khẩu. Bạn còn " + attemptResult.remainingAttempts() + " lần thử."
+                    );
+                }
+            }
+            throw new AppException(ErrorCode.INVALID_PASSWORD);
+        }
+
+        if (loginAttemptService != null) {
+            loginAttemptService.resetAttempts(normalizedEmail);
         }
 
         String accessToken = tokenService.generateAccessToken(user);

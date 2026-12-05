@@ -20,12 +20,18 @@ import java.util.UUID;
 @NoArgsConstructor
 @AllArgsConstructor
 public class AdminUserRequest {
+
+    public interface CreateGroup {}
+
     @NotBlank(message = "Email is required")
     @Email(message = "Định dạng email không hợp lệ")
     @Size(max = 150, message = "Email không được vượt quá 150 ký tự")
     private String email;
 
+    @NotBlank(groups = CreateGroup.class, message = "Mật khẩu không được để trống")
+    @Pattern(regexp = ValidationPatterns.PASSWORD_REGEX, message = ValidationPatterns.PASSWORD_MESSAGE, groups = CreateGroup.class)
     @Pattern(regexp = ValidationPatterns.OPTIONAL_PASSWORD_REGEX, message = ValidationPatterns.PASSWORD_MESSAGE)
+    @Size(max = 100, message = "Mật khẩu không được vượt quá 100 ký tự")
     private String password; // Required for create, optional for update
 
     @NotBlank(message = "Full name is required")

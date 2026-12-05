@@ -8,6 +8,7 @@ import org.hibernate.LazyInitializationException;
 import java.security.Principal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 @Entity
@@ -48,6 +49,9 @@ public class User extends BaseEntity implements Principal {
     @PrePersist
     @PreUpdate
     protected void syncSatelliteEntities() {
+        if (this.email != null) {
+            this.email = this.email.trim().toLowerCase(Locale.ROOT);
+        }
         if (userProfile != null && userProfile.getUser() != this) {
             userProfile.setUser(this);
         }

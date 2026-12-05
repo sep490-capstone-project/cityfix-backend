@@ -83,6 +83,11 @@ public enum ErrorCode {
             "Sai mật khẩu"
     ),
 
+    ACCOUNT_TEMPORARILY_LOCKED(
+            HttpStatus.TOO_MANY_REQUESTS,
+            "Tài khoản tạm thời bị khóa do nhập sai mật khẩu quá nhiều lần"
+    ),
+
     ACCOUNT_BANNED(
             HttpStatus.FORBIDDEN,
             "Tài khoản đã bị chặn"
