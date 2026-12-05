@@ -142,7 +142,10 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
                 );
                 ticketHistoryRepository.save(history);
 
-                notificationService.notifyStepStarted(candidateStep, candidateStep.getAssignee());
+                if (notificationService != null) {
+                    notificationService.notifyStepStarted(candidateStep, candidateStep.getAssignee());
+                    notificationService.notifyStepUnlockedForStaff(candidateStep, completedStep);
+                }
                 log.info("Ticket {} - Step {} completed. Activated downstream step {}.", ticketId, completedStep.getId(), candidateStep.getId());
             }
         }
@@ -304,6 +307,10 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
             if (s != null && s.getId() != null && stepIdsToClearEvidence.contains(s.getId())) {
                 clearLoadedEvidences(s);
             }
+        }
+
+        if (reopenedStep.getAssignee() != null && notificationService != null) {
+            notificationService.notifyStepReopenedForStaff(reopenedStep, actor, reason);
         }
 
         if (stepsToRevert.isEmpty()) {

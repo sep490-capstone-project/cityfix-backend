@@ -569,4 +569,46 @@ class TicketWorkflowEngineTest {
         assertThat(mockStep2.getStartedAt()).isNotNull();
         assertThat(mockStep3.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
     }
+
+    @Test
+    @DisplayName("handleStepCompletion_notifiesUnlockedStaffForDownstreamStep")
+    void handleStepCompletion_notifiesUnlockedStaffForDownstreamStep() {
+        User staff2 = User.builder().userId(UUID.randomUUID()).fullName("Staff 2").build();
+        mockStep2.setAssignee(staff2);
+
+        when(ticketStepRepository.findById(mockStep1.getId())).thenReturn(Optional.of(mockStep1));
+        when(ticketRepository.lockTicketRowById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket.getTicketId()));
+        when(ticketRepository.findById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket));
+        when(ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(mockTicket.getTicketId()))
+                .thenReturn(List.of(mockStep1, mockStep2));
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new TicketHistory());
+
+        workflowEngine.handleStepCompletion(mockStep1.getId());
+
+        verify(notificationService).notifyStepStarted(eq(mockStep2), eq(staff2));
+        verify(notificationService).notifyStepUnlockedForStaff(eq(mockStep2), eq(mockStep1));
+    }
+
+    @Test
+    @DisplayName("handleStepReopen_notifiesReopenedStepAssignee_evenWithoutDownstreamSteps")
+    void handleStepReopen_notifiesReopenedStepAssignee_evenWithoutDownstreamSteps() {
+        User manager = User.builder().userId(UUID.randomUUID()).fullName("Manager A").build();
+        User staff1 = User.builder().userId(UUID.randomUUID()).fullName("Staff 1").build();
+        mockStep1.setAssignee(staff1);
+        mockStep1.setStatus(AssignmentStatus.IN_PROGRESS);
+
+        when(ticketStepRepository.findById(mockStep1.getId())).thenReturn(Optional.of(mockStep1));
+        when(ticketRepository.lockTicketRowById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket.getTicketId()));
+        when(ticketRepository.findById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket));
+        when(ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(mockTicket.getTicketId()))
+                .thenReturn(List.of(mockStep1));
+        when(resolutionEvidenceRepository.findByTicketStep_IdIn(anyCollection())).thenReturn(Collections.emptyList());
+
+        workflowEngine.handleStepReopen(mockStep1.getId(), manager, "Bằng chứng chưa đạt");
+
+        verify(notificationService).notifyStepReopenedForStaff(eq(mockStep1), eq(manager), eq("Bằng chứng chưa đạt"));
+    }
 }

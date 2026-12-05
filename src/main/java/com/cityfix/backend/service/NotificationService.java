@@ -29,6 +29,14 @@ public interface NotificationService {
     default void notifyStepDeadlineExceeded(TicketStep step, User staff, LocalDateTime deadline) {
         notifyStepDeadlineExceeded(step, staff, deadline, false);
     }
+
+    void notifyStepAssigned(TicketStep step, User actor);
+
+    void notifyStepUnlockedForStaff(TicketStep step, TicketStep prerequisiteStep);
+
+    void notifyStepReopenedForStaff(TicketStep step, User actor, String reason);
+
+    void notifyStepDeadlineUpdatedForStaff(TicketStep step, LocalDateTime oldDeadline, LocalDateTime newDeadline, boolean wasOverdue, User actor);
     
     void notifyRecurringTicketAlert(Ticket ticket, long occurrenceCount, Collection<UUID> recurringTicketIds);
     

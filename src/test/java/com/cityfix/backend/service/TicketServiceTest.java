@@ -1379,6 +1379,7 @@ class TicketServiceTest {
         verify(ticketHistoryRepository).save(any());
         assertThat(step.getStatus()).isEqualTo(com.cityfix.backend.model.enums.AssignmentStatus.ASSIGNED);
         assertThat(mockTicket.getStatus()).isEqualTo(TicketStatus.ASSIGNED);
+        verify(notificationService).notifyStepAssigned(eq(step), eq(mockUser));
     }
 
     @Test
@@ -1527,6 +1528,7 @@ class TicketServiceTest {
         assertThat(res.getDeadline()).isEqualTo(deadline);
         verify(ticketStepMapper).updateDeadline(eq(request), eq(step));
         verify(ticketStepRepository).save(step);
+        verify(notificationService).notifyStepDeadlineUpdatedForStaff(eq(step), isNull(), eq(deadline), eq(false), eq(mockUser));
     }
 
     @Test

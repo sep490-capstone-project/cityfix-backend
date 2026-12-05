@@ -16,6 +16,7 @@ import com.cityfix.backend.model.entity.TicketStep;
 import com.cityfix.backend.model.entity.TicketSubCategory;
 import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.entity.UserNotification;
+import com.cityfix.backend.model.enums.AssignmentStatus;
 import com.cityfix.backend.model.enums.TicketStatus;
 import com.cityfix.backend.model.enums.UserStatus;
 import com.cityfix.backend.repository.DepartmentRepository;
@@ -55,6 +56,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -509,6 +511,210 @@ public class NotificationServiceImpl implements NotificationService {
 
         log.info("Sent step-deadline-exceeded notifications for ticketId={}, stepId={}, staffId={}, stepAlreadyCompleted={}, managerCount={}",
                 ticket.getTicketId(), step.getId(), staffId, stepAlreadyCompleted, managerRecipients.size());
+    }
+
+    private String formatDeadline(LocalDateTime deadline) {
+        return deadline != null
+                ? deadline.format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
+                : null;
+    }
+
+    private String resolveStepName(TicketStep step) {
+        return (step != null && step.getStep() != null && step.getStep().getStepName() != null && !step.getStep().getStepName().isBlank())
+                ? step.getStep().getStepName().trim()
+                : "Bước xử lý";
+    }
+
+    private String resolveLocationSuffix(Ticket ticket) {
+        if (ticket == null || ticket.getAddress() == null || ticket.getAddress().isBlank()) {
+            return "";
+        }
+        return " (Sự cố tại: " + ticket.getAddress().trim() + ")";
+    }
+
+    private String resolveSosPrefix(Ticket ticket) {
+        return (ticket != null && Boolean.TRUE.equals(ticket.getIsLifeThreatening()))
+                ? "[SOS KHẨN CẤP] "
+                : "";
+    }
+
+    @Override
+    @Transactional
+    public void notifyStepAssigned(TicketStep step, User actor) {
+        if (step == null || step.getTicket() == null || step.getAssignee() == null) {
+            return;
+        }
+
+        Ticket ticket = step.getTicket();
+        User assignee = step.getAssignee();
+        UUID actorId = actor != null ? actor.getUserId() : null;
+        if (!isEligibleRecipient(assignee, actorId)) {
+            return;
+        }
+
+        String stepName = resolveStepName(step);
+        String locationSuffix = resolveLocationSuffix(ticket);
+        String sosPrefix = resolveSosPrefix(ticket);
+        boolean isImmediateStart = step.getStatus() == AssignmentStatus.IN_PROGRESS;
+        String formattedDeadline = formatDeadline(step.getDeadline());
+
+        String title = isImmediateStart
+                ? sosPrefix + "Bạn được phân công xử lý ngay bước mới"
+                : sosPrefix + "Bạn được phân công bước xử lý mới";
+
+        StringBuilder content = new StringBuilder();
+        if (Boolean.TRUE.equals(ticket.getIsLifeThreatening())) {
+            content.append("Sự cố khẩn cấp nguy hiểm đến tính mạng! ");
+        }
+        content.append("Bạn vừa được phân công thực hiện bước '").append(stepName).append("'").append(locationSuffix).append(". ");
+        if (isImmediateStart) {
+            content.append("Trạng thái hiện tại: Đang xử lý (IN_PROGRESS) — vui lòng bắt đầu thực hiện ngay.");
+        } else {
+            content.append("Trạng thái hiện tại: Đã phân công (ASSIGNED) — vui lòng theo dõi và chờ đến lượt thực hiện.");
+        }
+        if (formattedDeadline != null) {
+            content.append(" Hạn chót: ").append(formattedDeadline).append(".");
+        }
+        if (step.getNotes() != null && !step.getNotes().isBlank()) {
+            content.append(" Ghi chú quản lý: ").append(step.getNotes().trim());
+        }
+
+        createAndSendNotification(ticket, List.of(assignee), title, content.toString());
+
+        log.info("Sent step-assigned notification for ticketId={}, stepId={}, assigneeId={}, status={}, isSos={}",
+                ticket.getTicketId(), step.getId(), assignee.getUserId(), step.getStatus(), Boolean.TRUE.equals(ticket.getIsLifeThreatening()));
+    }
+
+    @Override
+    @Transactional
+    public void notifyStepUnlockedForStaff(TicketStep step, TicketStep prerequisiteStep) {
+        if (step == null || step.getTicket() == null || step.getAssignee() == null) {
+            return;
+        }
+
+        Ticket ticket = step.getTicket();
+        User assignee = step.getAssignee();
+        if (!isEligibleRecipient(assignee, null)) {
+            return;
+        }
+
+        String stepName = resolveStepName(step);
+        String locationSuffix = resolveLocationSuffix(ticket);
+        String sosPrefix = resolveSosPrefix(ticket);
+        String formattedDeadline = formatDeadline(step.getDeadline());
+
+        String title = sosPrefix + "Đến lượt xử lý: Bước của bạn đã được mở khóa";
+
+        StringBuilder content = new StringBuilder();
+        if (prerequisiteStep != null) {
+            String prereqName = resolveStepName(prerequisiteStep);
+            content.append("Bước tiên quyết '").append(prereqName).append("' đã hoàn thành. ");
+        }
+        content.append("Bước '").append(stepName).append("'").append(locationSuffix)
+                .append(" của bạn đã được mở khóa và chuyển sang trạng thái Đang xử lý (IN_PROGRESS). Vui lòng tiến hành thực hiện.");
+        if (formattedDeadline != null) {
+            content.append(" Hạn chót mới: ").append(formattedDeadline).append(".");
+        }
+
+        createAndSendNotification(ticket, List.of(assignee), title, content.toString());
+
+        log.info("Sent step-unlocked notification to staff for ticketId={}, stepId={}, assigneeId={}, isSos={}",
+                ticket.getTicketId(), step.getId(), assignee.getUserId(), Boolean.TRUE.equals(ticket.getIsLifeThreatening()));
+    }
+
+    @Override
+    @Transactional
+    public void notifyStepReopenedForStaff(TicketStep step, User actor, String reason) {
+        if (step == null || step.getTicket() == null || step.getAssignee() == null) {
+            return;
+        }
+
+        Ticket ticket = step.getTicket();
+        User assignee = step.getAssignee();
+        UUID actorId = actor != null ? actor.getUserId() : null;
+        if (!isEligibleRecipient(assignee, actorId)) {
+            return;
+        }
+
+        String stepName = resolveStepName(step);
+        String locationSuffix = resolveLocationSuffix(ticket);
+        String sosPrefix = resolveSosPrefix(ticket);
+        String actorName = (actor != null && actor.getFullName() != null && !actor.getFullName().isBlank())
+                ? "Quản lý " + actor.getFullName().trim()
+                : "Quản lý";
+        String formattedDeadline = formatDeadline(step.getDeadline());
+
+        String title = sosPrefix + "Yêu cầu làm lại bước xử lý";
+
+        StringBuilder content = new StringBuilder();
+        content.append(actorName).append(" đã yêu cầu bạn thực hiện lại bước '").append(stepName).append("'").append(locationSuffix).append(".");
+        if (reason != null && !reason.isBlank()) {
+            content.append(" Lý do: ").append(reason.trim()).append(".");
+        }
+        content.append(" Bằng chứng cũ đã được xóa, vui lòng xử lý lại và nộp bằng chứng mới.");
+        if (formattedDeadline != null) {
+            content.append(" Hạn chót hiện tại: ").append(formattedDeadline).append(".");
+        }
+
+        createAndSendNotification(ticket, List.of(assignee), title, content.toString());
+
+        log.info("Sent step-reopened notification to staff for ticketId={}, stepId={}, assigneeId={}, actorId={}",
+                ticket.getTicketId(), step.getId(), assignee.getUserId(), actorId);
+    }
+
+    @Override
+    @Transactional
+    public void notifyStepDeadlineUpdatedForStaff(
+            TicketStep step,
+            LocalDateTime oldDeadline,
+            LocalDateTime newDeadline,
+            boolean wasOverdue,
+            User actor
+    ) {
+        if (step == null || step.getTicket() == null || step.getAssignee() == null || newDeadline == null) {
+            return;
+        }
+        if (Objects.equals(oldDeadline, newDeadline)) {
+            return;
+        }
+
+        Ticket ticket = step.getTicket();
+        User assignee = step.getAssignee();
+        UUID actorId = actor != null ? actor.getUserId() : null;
+        if (!isEligibleRecipient(assignee, actorId)) {
+            return;
+        }
+
+        String stepName = resolveStepName(step);
+        String locationSuffix = resolveLocationSuffix(ticket);
+        String sosPrefix = resolveSosPrefix(ticket);
+        String formattedOld = formatDeadline(oldDeadline);
+        String formattedNew = formatDeadline(newDeadline);
+
+        String title = wasOverdue
+                ? sosPrefix + "[Gia hạn deadline] Bước xử lý đã được mở khóa"
+                : sosPrefix + "[Cập nhật deadline] Thời hạn bước xử lý đã thay đổi";
+
+        StringBuilder content = new StringBuilder();
+        if (wasOverdue) {
+            content.append("Quản lý đã gia hạn deadline cho bước '").append(stepName).append("'").append(locationSuffix);
+            if (formattedOld != null) {
+                content.append(" từ ").append(formattedOld);
+            }
+            content.append(" sang ").append(formattedNew).append(". ")
+                    .append("Bước xử lý đã được mở khóa, vui lòng tiếp tục cập nhật tiến độ và nộp bằng chứng.");
+        } else {
+            content.append("Quản lý đã cập nhật deadline cho bước '").append(stepName).append("'").append(locationSuffix);
+            if (formattedOld != null) {
+                content.append(" từ ").append(formattedOld);
+            }
+            content.append(" sang ").append(formattedNew).append(". Vui lòng lưu ý hoàn thành đúng thời hạn mới.");
+        }
+
+        createAndSendNotification(ticket, List.of(assignee), title, content.toString());
+
+        log.info("Sent step-deadline-updated notification to staff for ticketId={}, stepId={}, assigneeId={}, wasOverdue={}, newDeadline={}",
+                ticket.getTicketId(), step.getId(), assignee.getUserId(), wasOverdue, formattedNew);
     }
 
     private List<User> resolveManagersForRecurringTickets(Collection<UUID> recurringTicketIds) {

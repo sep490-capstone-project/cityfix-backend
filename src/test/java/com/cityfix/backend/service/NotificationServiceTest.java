@@ -1570,4 +1570,177 @@ class NotificationServiceTest {
 
         verify(notificationRepository, times(2)).save(any(Notification.class));
     }
+
+    @Test
+    @DisplayName("notifyStepAssigned_normalAssignedAndSosInProgress_sendsExpectedNotificationsAndSkipsSelf")
+    void notifyStepAssigned_normalAssignedAndSosInProgress_sendsExpectedNotificationsAndSkipsSelf() {
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(notificationMapper.toResponse(any(UserNotification.class)))
+                .thenAnswer(inv -> {
+                    UserNotification un = inv.getArgument(0);
+                    return NotificationResponse.builder()
+                            .userId(un.getUser().getUserId())
+                            .title(un.getNotification().getTitle())
+                            .content(un.getNotification().getContent())
+                            .build();
+                });
+
+        // 1. Normal ASSIGNED step with deadline & notes
+        ticket.setIsLifeThreatening(false);
+        ticketStep.setStatus(AssignmentStatus.ASSIGNED);
+        ticketStep.setDeadline(java.time.LocalDateTime.of(2026, 12, 10, 14, 30));
+        ticketStep.setNotes("Mang theo thiết bị đo");
+
+        notificationService.notifyStepAssigned(ticketStep, manager1);
+
+        // 2. SOS IN_PROGRESS anchor step
+        ticket.setIsLifeThreatening(true);
+        ticketStep.setStatus(AssignmentStatus.IN_PROGRESS);
+        ticketStep.setNotes(null);
+
+        notificationService.notifyStepAssigned(ticketStep, manager1);
+
+        // 3. Self-assign should be skipped
+        notificationService.notifyStepAssigned(ticketStep, staff);
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository, times(2)).save(captor.capture());
+
+        Notification normalNotif = captor.getAllValues().get(0);
+        assertThat(normalNotif.getTitle()).isEqualTo("Bạn được phân công bước xử lý mới");
+        assertThat(normalNotif.getContent())
+                .contains("Khảo sát hiện trường")
+                .contains("ASSIGNED")
+                .contains("10/12/2026 14:30")
+                .contains("Mang theo thiết bị đo");
+        assertThat(normalNotif.getRecipients()).extracting(un -> un.getUser().getUserId())
+                .containsExactly(staff.getUserId());
+
+        Notification sosNotif = captor.getAllValues().get(1);
+        assertThat(sosNotif.getTitle()).isEqualTo("[SOS KHẨN CẤP] Bạn được phân công xử lý ngay bước mới");
+        assertThat(sosNotif.getContent())
+                .contains("Sự cố khẩn cấp nguy hiểm đến tính mạng!")
+                .contains("IN_PROGRESS");
+
+        verify(messagingTemplate, times(2)).convertAndSend(eq("/topic/notifications/" + staff.getUserId()), any(NotificationResponse.class));
+    }
+
+    @Test
+    @DisplayName("notifyStepUnlockedForStaff_withPrerequisiteAndSos_notifiesAssignedStaff")
+    void notifyStepUnlockedForStaff_withPrerequisiteAndSos_notifiesAssignedStaff() {
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(notificationMapper.toResponse(any(UserNotification.class)))
+                .thenAnswer(inv -> {
+                    UserNotification un = inv.getArgument(0);
+                    return NotificationResponse.builder()
+                            .userId(un.getUser().getUserId())
+                            .title(un.getNotification().getTitle())
+                            .content(un.getNotification().getContent())
+                            .build();
+                });
+
+        Step prereqStepDef = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 1: Kiểm tra").build();
+        TicketStep prereqStep = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).step(prereqStepDef).build();
+
+        ticket.setIsLifeThreatening(true);
+        ticketStep.setStatus(AssignmentStatus.IN_PROGRESS);
+        ticketStep.setDeadline(java.time.LocalDateTime.of(2026, 12, 11, 9, 0));
+
+        notificationService.notifyStepUnlockedForStaff(ticketStep, prereqStep);
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository, times(1)).save(captor.capture());
+
+        Notification notif = captor.getValue();
+        assertThat(notif.getTitle()).isEqualTo("[SOS KHẨN CẤP] Đến lượt xử lý: Bước của bạn đã được mở khóa");
+        assertThat(notif.getContent())
+                .contains("Bước 1: Kiểm tra")
+                .contains("Khảo sát hiện trường")
+                .contains("11/12/2026 09:00");
+        assertThat(notif.getRecipients()).extracting(un -> un.getUser().getUserId())
+                .containsExactly(staff.getUserId());
+        verify(messagingTemplate).convertAndSend(eq("/topic/notifications/" + staff.getUserId()), any(NotificationResponse.class));
+    }
+
+    @Test
+    @DisplayName("notifyStepReopenedForStaff_includesReasonAndNotifiesAssignedStaff")
+    void notifyStepReopenedForStaff_includesReasonAndNotifiesAssignedStaff() {
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(notificationMapper.toResponse(any(UserNotification.class)))
+                .thenAnswer(inv -> {
+                    UserNotification un = inv.getArgument(0);
+                    return NotificationResponse.builder()
+                            .userId(un.getUser().getUserId())
+                            .title(un.getNotification().getTitle())
+                            .content(un.getNotification().getContent())
+                            .build();
+                });
+
+        ticket.setIsLifeThreatening(false);
+        ticketStep.setDeadline(java.time.LocalDateTime.of(2026, 12, 12, 17, 0));
+
+        notificationService.notifyStepReopenedForStaff(ticketStep, manager1, "Ảnh bằng chứng bị mờ");
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository, times(1)).save(captor.capture());
+
+        Notification notif = captor.getValue();
+        assertThat(notif.getTitle()).isEqualTo("Yêu cầu làm lại bước xử lý");
+        assertThat(notif.getContent())
+                .contains("Quản lý Quản Lý 1")
+                .contains("Khảo sát hiện trường")
+                .contains("Ảnh bằng chứng bị mờ")
+                .contains("Bằng chứng cũ đã được xóa")
+                .contains("12/12/2026 17:00");
+        assertThat(notif.getRecipients()).extracting(un -> un.getUser().getUserId())
+                .containsExactly(staff.getUserId());
+        verify(messagingTemplate).convertAndSend(eq("/topic/notifications/" + staff.getUserId()), any(NotificationResponse.class));
+    }
+
+    @Test
+    @DisplayName("notifyStepDeadlineUpdatedForStaff_handlesOverdueUnlockRegularUpdateAndNoOpWhenUnchanged")
+    void notifyStepDeadlineUpdatedForStaff_handlesOverdueUnlockRegularUpdateAndNoOpWhenUnchanged() {
+        when(notificationRepository.save(any(Notification.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(notificationMapper.toResponse(any(UserNotification.class)))
+                .thenAnswer(inv -> {
+                    UserNotification un = inv.getArgument(0);
+                    return NotificationResponse.builder()
+                            .userId(un.getUser().getUserId())
+                            .title(un.getNotification().getTitle())
+                            .content(un.getNotification().getContent())
+                            .build();
+                });
+
+        java.time.LocalDateTime oldDeadline = java.time.LocalDateTime.of(2026, 12, 5, 10, 0);
+        java.time.LocalDateTime newDeadline = java.time.LocalDateTime.of(2026, 12, 6, 18, 0);
+
+        // 1. Overdue step unlocked (SOS)
+        ticket.setIsLifeThreatening(true);
+        notificationService.notifyStepDeadlineUpdatedForStaff(ticketStep, oldDeadline, newDeadline, true, manager1);
+
+        // 2. Non-overdue step updated (normal)
+        ticket.setIsLifeThreatening(false);
+        notificationService.notifyStepDeadlineUpdatedForStaff(ticketStep, oldDeadline, newDeadline, false, manager1);
+
+        // 3. Unchanged deadline -> skipped
+        notificationService.notifyStepDeadlineUpdatedForStaff(ticketStep, newDeadline, newDeadline, false, manager1);
+
+        ArgumentCaptor<Notification> captor = ArgumentCaptor.forClass(Notification.class);
+        verify(notificationRepository, times(2)).save(captor.capture());
+
+        Notification overdueNotif = captor.getAllValues().get(0);
+        assertThat(overdueNotif.getTitle()).isEqualTo("[SOS KHẨN CẤP] [Gia hạn deadline] Bước xử lý đã được mở khóa");
+        assertThat(overdueNotif.getContent())
+                .contains("05/12/2026 10:00")
+                .contains("06/12/2026 18:00")
+                .contains("đã được mở khóa");
+
+        Notification regularNotif = captor.getAllValues().get(1);
+        assertThat(regularNotif.getTitle()).isEqualTo("[Cập nhật deadline] Thời hạn bước xử lý đã thay đổi");
+        assertThat(regularNotif.getContent())
+                .contains("05/12/2026 10:00")
+                .contains("06/12/2026 18:00");
+
+        verify(messagingTemplate, times(2)).convertAndSend(eq("/topic/notifications/" + staff.getUserId()), any(NotificationResponse.class));
+    }
 }
