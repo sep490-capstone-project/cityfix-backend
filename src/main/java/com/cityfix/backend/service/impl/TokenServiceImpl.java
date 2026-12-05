@@ -145,6 +145,9 @@ public class TokenServiceImpl implements TokenService {
     @Override
     public User extractUser(String token) {
         String email = extractClaim(token, Claims::getSubject);
+        if (email != null) {
+            email = email.trim().toLowerCase(java.util.Locale.ROOT);
+        }
         return userRepository.findUserByEmailAndIsDeletedFalse(email);
     }
 

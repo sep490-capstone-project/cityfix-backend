@@ -8,16 +8,22 @@ import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.ReportingPolicy;
 
+import java.util.Locale;
 import java.util.UUID;
 
 @Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE)
 public interface UserMapper {
 
     @Mapping(target = "userId", ignore = true)
+    @Mapping(target = "email", expression = "java(normalizeEmail(request.getEmail()))")
     @Mapping(target = "role", ignore = true)
     @Mapping(target = "passwordHash", ignore = true)
     @Mapping(target = "status", ignore = true)
     User toUser(UserRegisterRequest request);
+
+    default String normalizeEmail(String email) {
+        return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
+    }
 
     @Mapping(source = "status", target = "status")
     @Mapping(source = "userId", target = "id")

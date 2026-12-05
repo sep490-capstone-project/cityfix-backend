@@ -14,6 +14,7 @@ import com.cityfix.backend.repository.RoleRepository;
 import com.cityfix.backend.repository.UserDepartmentRepository;
 import com.cityfix.backend.repository.UserRepository;
 import com.cityfix.backend.service.AdminUserService;
+import com.cityfix.backend.util.ValidationPatterns;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -51,7 +52,9 @@ public class AdminUserServiceImpl implements AdminUserService {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Cannot create user with ADMIN role through this API");
         }
 
-        userRepository.findByEmailAndIsDeletedFalse(request.getEmail()).ifPresent(existing -> {
+        String normalizedEmail = normalizeEmail(request.getEmail());
+
+        userRepository.findByEmailAndIsDeletedFalse(normalizedEmail).ifPresent(existing -> {
             throw new AppException(ErrorCode.EMAIL_ALREADY_EXISTS);
         });
 
@@ -64,9 +67,12 @@ public class AdminUserServiceImpl implements AdminUserService {
         if (request.getPassword() == null || request.getPassword().isBlank()) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Password is required for creating a new user");
         }
+        if (!request.getPassword().matches(ValidationPatterns.PASSWORD_REGEX)) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ValidationPatterns.PASSWORD_MESSAGE);
+        }
 
         User user = User.builder()
-                .email(request.getEmail())
+                .email(normalizedEmail)
                 .passwordHash(passwordEncoder.encode(request.getPassword()))
                 .fullName(request.getFullName())
                 .phoneNumber(request.getPhoneNumber())
@@ -110,7 +116,9 @@ public class AdminUserServiceImpl implements AdminUserService {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Cannot change role to ADMIN");
         }
         
-        userRepository.findByEmailAndIsDeletedFalse(request.getEmail()).ifPresent(existing -> {
+        String normalizedEmail = normalizeEmail(request.getEmail());
+
+        userRepository.findByEmailAndIsDeletedFalse(normalizedEmail).ifPresent(existing -> {
             if (!existing.getUserId().equals(id)) {
                 throw new AppException(ErrorCode.EMAIL_ALREADY_EXISTS);
             }
@@ -122,8 +130,10 @@ public class AdminUserServiceImpl implements AdminUserService {
             }
         });
 
-        if (!user.getEmail().equals(request.getEmail())) {
-            user.setEmail(request.getEmail());
+        if (!Objects.equals(normalizeEmail(user.getEmail()), normalizedEmail)) {
+            user.setEmail(normalizedEmail);
+        } else if (user.getEmail() != null && !user.getEmail().equals(normalizedEmail)) {
+            user.setEmail(normalizedEmail);
         }
 
         user.setFullName(request.getFullName());
@@ -150,6 +160,9 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
 
         if (request.getPassword() != null && !request.getPassword().isBlank()) {
+            if (!request.getPassword().matches(ValidationPatterns.PASSWORD_REGEX)) {
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ValidationPatterns.PASSWORD_MESSAGE);
+            }
             user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
         }
 
@@ -173,6 +186,10 @@ public class AdminUserServiceImpl implements AdminUserService {
         user.setDeleted(true);
         user.setDeletedAt(LocalDateTime.now());
         userRepository.save(user);
+    }
+
+    private String normalizeEmail(String rawEmail) {
+        return rawEmail == null ? null : rawEmail.trim().toLowerCase(Locale.ROOT);
     }
 
     private List<Department> resolveDepartments(UUID singleDeptId, List<UUID> multiDeptIds) {

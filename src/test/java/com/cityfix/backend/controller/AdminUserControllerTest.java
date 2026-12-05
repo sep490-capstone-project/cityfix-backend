@@ -44,7 +44,7 @@ class AdminUserControllerTest {
                 .roleId(UUID.randomUUID())
                 .email("test@example.com")
                 .phoneNumber("0901234567")
-                .password("password123")
+                .password("Password@123")
                 .fullName("Test User")
                 .province("Province")
                 .ward("Ward")
