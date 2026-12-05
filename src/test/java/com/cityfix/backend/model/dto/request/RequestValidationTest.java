@@ -141,7 +141,21 @@ class RequestValidationTest {
         validEmptyPass.setPassword("weak123");
         assertThat(validator.validate(validEmptyPass)).isNotEmpty();
 
+        // CreateGroup: bắt buộc mật khẩu và phải đúng PASSWORD_REGEX
+        validEmptyPass.setPassword("");
+        assertThat(validator.validate(validEmptyPass, jakarta.validation.groups.Default.class, AdminUserRequest.CreateGroup.class))
+                .extracting(v -> v.getPropertyPath().toString())
+                .contains("password");
+
+        validEmptyPass.setPassword("weak123");
+        assertThat(validator.validate(validEmptyPass, jakarta.validation.groups.Default.class, AdminUserRequest.CreateGroup.class))
+                .extracting(v -> v.getPropertyPath().toString())
+                .contains("password");
+
         validEmptyPass.setPassword("StrongPass@2026");
+        assertThat(validator.validate(validEmptyPass, jakarta.validation.groups.Default.class, AdminUserRequest.CreateGroup.class))
+                .isEmpty();
+
         validEmptyPass.setDepartmentIds(Arrays.asList(UUID.randomUUID(), null));
         Set<ConstraintViolation<AdminUserRequest>> deptViolations = validator.validate(validEmptyPass);
         assertThat(deptViolations).anyMatch(v -> v.getPropertyPath().toString().contains("departmentIds"));

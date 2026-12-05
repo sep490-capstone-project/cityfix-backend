@@ -7,9 +7,11 @@ import com.cityfix.backend.service.AdminUserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.groups.Default;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -35,7 +37,7 @@ public class AdminUserController {
     @PreAuthorize("hasRole('ADMIN')")
     @Operation(summary = "Tạo mới người dùng", description = "Thêm người dùng mới, gán Role")
     public ResponseEntity<BaseResponse<AdminUserResponse>> createUser(
-            @Valid @RequestBody AdminUserRequest request) {
+            @Validated({Default.class, AdminUserRequest.CreateGroup.class}) @RequestBody AdminUserRequest request) {
         AdminUserResponse response = adminUserService.createUser(request);
         return ResponseEntity.ok(BaseResponse.success("Tạo người dùng thành công", response));
     }
