@@ -576,6 +576,14 @@ public class TicketServiceImpl implements TicketService {
         // Calculate and set deadline
         ticket.setDeadline(calculateTicketDeadline(ticket));
 
+        if (!finalNeedsReview && autoStaff != null && notificationService != null && ticket.getSteps() != null) {
+            for (TicketStep assignedStep : ticket.getSteps()) {
+                if (assignedStep != null && !assignedStep.isDeleted() && assignedStep.getAssignee() != null) {
+                    notificationService.notifyStepAssigned(assignedStep, null);
+                }
+            }
+        }
+
         // Audit Log
         String historyNote;
         if (finalNeedsReview) {
@@ -1104,6 +1112,7 @@ public class TicketServiceImpl implements TicketService {
         );
         ticketHistoryRepository.save(history);
         if (notificationService != null) {
+            notificationService.notifyStepAssigned(stepToAssign, currentUser);
             notificationService.notifySosTicketStatusChanged(ticket, prevStatus, TicketStatus.ASSIGNED);
         }
 
@@ -1166,6 +1175,9 @@ public class TicketServiceImpl implements TicketService {
         managerDepartmentAccessValidator.validateStepAccess(currentUser, ticketStep, false);
 
         LocalDateTime now = LocalDateTime.now();
+        LocalDateTime oldDeadline = ticketStep.getDeadline();
+        boolean wasOverdue = oldDeadline != null && oldDeadline.isBefore(now) && isStepPendingOrActive(ticketStep);
+
         if (staffDeadlineViolationService != null && isStepPendingOrActive(ticketStep)) {
             staffDeadlineViolationService.recordViolationIfOverdue(ticketStep, now);
         }
@@ -1176,6 +1188,10 @@ public class TicketServiceImpl implements TicketService {
         ticketStep.setUpdatedAt(now);
         ticketStep = ticketStepRepository.save(ticketStep);
 
+        List<TicketStep> cascadedSteps = Collections.emptyList();
+        Map<UUID, LocalDateTime> oldDeadlinesByStepId = new HashMap<>();
+        Map<UUID, Boolean> wasOverdueByStepId = new HashMap<>();
+
         Ticket ticket = ticketStep.getTicket();
         if (ticket != null && ticket.getTicketId() != null) {
             List<TicketStep> steps = ticketStepRepository.findByTicketTicketIdOrderByCreatedAtAsc(ticket.getTicketId());
@@ -1183,14 +1199,40 @@ public class TicketServiceImpl implements TicketService {
                 steps = ticket.getSteps();
             }
             if (steps != null && !steps.isEmpty()) {
+                for (TicketStep s : steps) {
+                    if (s != null && s.getId() != null) {
+                        LocalDateTime sOld = s.getDeadline();
+                        oldDeadlinesByStepId.put(s.getId(), sOld);
+                        wasOverdueByStepId.put(s.getId(), sOld != null && sOld.isBefore(now) && isStepPendingOrActive(s));
+                    }
+                }
                 List<TicketStep> cascaded = cascadeSubsequentStepDeadlines(steps, ticketStep, now);
                 if (!cascaded.isEmpty()) {
                     ticketStepRepository.saveAll(cascaded);
+                    cascadedSteps = cascaded;
                 }
                 ticket.setSteps(steps);
             }
             ticket.setDeadline(calculateTicketDeadline(ticket));
             ticketRepository.save(ticket);
+        }
+
+        if (notificationService != null) {
+            notificationService.notifyStepDeadlineUpdatedForStaff(
+                    ticketStep, oldDeadline, ticketStep.getDeadline(), wasOverdue, currentUser
+            );
+            for (TicketStep cascadedStep : cascadedSteps) {
+                if (cascadedStep != null) {
+                    LocalDateTime cascadedOld = cascadedStep.getId() != null
+                            ? oldDeadlinesByStepId.get(cascadedStep.getId())
+                            : null;
+                    boolean cascadedWasOverdue = cascadedStep.getId() != null
+                            && Boolean.TRUE.equals(wasOverdueByStepId.get(cascadedStep.getId()));
+                    notificationService.notifyStepDeadlineUpdatedForStaff(
+                            cascadedStep, cascadedOld, cascadedStep.getDeadline(), cascadedWasOverdue, currentUser
+                    );
+                }
+            }
         }
 
         return ticketStepMapper.toTicketStepResponse(ticketStep);
@@ -1231,6 +1273,16 @@ public class TicketServiceImpl implements TicketService {
                         .thenComparing(TicketStep::getId, Comparator.nullsLast(Comparator.naturalOrder())))
                 .collect(Collectors.toList());
 
+        Map<UUID, LocalDateTime> oldDeadlinesByStepId = new HashMap<>();
+        Map<UUID, Boolean> wasOverdueByStepId = new HashMap<>();
+        for (TicketStep step : sortedSteps) {
+            if (step != null && step.getId() != null) {
+                LocalDateTime oldDl = step.getDeadline();
+                oldDeadlinesByStepId.put(step.getId(), oldDl);
+                wasOverdueByStepId.put(step.getId(), oldDl != null && oldDl.isBefore(now) && isStepPendingOrActive(step));
+            }
+        }
+
         boolean cascade = false;
         LocalDateTime prevDeadline = null;
         for (TicketStep step : sortedSteps) {
@@ -1270,6 +1322,18 @@ public class TicketServiceImpl implements TicketService {
         ticket.setSteps(steps);
         ticket.setDeadline(calculateTicketDeadline(ticket));
         ticketRepository.save(ticket);
+
+        if (notificationService != null) {
+            for (TicketStep step : sortedSteps) {
+                if (step != null && !step.isDeleted()) {
+                    LocalDateTime oldDl = step.getId() != null ? oldDeadlinesByStepId.get(step.getId()) : null;
+                    boolean wasOverdue = step.getId() != null && Boolean.TRUE.equals(wasOverdueByStepId.get(step.getId()));
+                    notificationService.notifyStepDeadlineUpdatedForStaff(
+                            step, oldDl, step.getDeadline(), wasOverdue, currentUser
+                    );
+                }
+            }
+        }
 
         return ticketStepMapper.toTicketStepResponseList(steps);
     }

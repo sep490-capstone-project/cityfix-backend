@@ -2437,5 +2437,152 @@ class ManagerTicketServiceImplTest {
         assertThat(capturedDeadlinesAtCheckTime).containsEntry(step2.getId(), oldDeadline2);
         assertThat(step1.getDeadline()).isEqualTo(newDeadline1);
         assertThat(step2.getDeadline()).isEqualTo(newDeadline1.plusHours(3));
+        verify(notificationService).notifyStepDeadlineUpdatedForStaff(
+                eq(step1), eq(oldDeadline1), eq(newDeadline1), eq(true), eq(managerUser)
+        );
+        verify(notificationService).notifyStepDeadlineUpdatedForStaff(
+                eq(step2), eq(oldDeadline2), eq(newDeadline1.plusHours(3)), eq(true), eq(managerUser)
+        );
+    }
+
+    @Test
+    @DisplayName("reviewTicket_notifiesAssignedStaffForAnchorAndDependentStepsWithoutDuplicateUnlock")
+    void reviewTicket_notifiesAssignedStaffForAnchorAndDependentStepsWithoutDuplicateUnlock() {
+        mockCurrentUser(managerUser);
+        ticket.setStatus(TicketStatus.INITIATED);
+        ticket.setIsLifeThreatening(true);
+
+        SubCategory subCategory = SubCategory.builder().subCategoryId(UUID.randomUUID()).name("Sụt lún").build();
+        Step step1Def = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 1").duration(2).build();
+        Step step2Def = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 2").duration(4).build();
+
+        Department dept = Department.builder().departmentId(UUID.randomUUID()).name("Phòng Hạ tầng").build();
+        staffUser.setStatus(com.cityfix.backend.model.enums.UserStatus.ACTIVE);
+        staffUser.setDepartment(dept);
+
+        User staff2 = User.builder()
+                .userId(UUID.randomUUID())
+                .fullName("Staff 2")
+                .email("staff2@cityfix.com")
+                .role(new Role(UUID.randomUUID(), "STAFF"))
+                .department(dept)
+                .status(com.cityfix.backend.model.enums.UserStatus.ACTIVE)
+                .build();
+
+        ReviewTicketRequest.StepAssignmentRequest reqStep1 = ReviewTicketRequest.StepAssignmentRequest.builder()
+                .stepId(step1Def.getStepId())
+                .assigneeId(staffUser.getUserId())
+                .dependsOnStepIds(Collections.emptyList())
+                .build();
+        ReviewTicketRequest.StepAssignmentRequest reqStep2 = ReviewTicketRequest.StepAssignmentRequest.builder()
+                .stepId(step2Def.getStepId())
+                .assigneeId(staff2.getUserId())
+                .dependsOnStepIds(List.of(step1Def.getStepId()))
+                .build();
+
+        ReviewTicketRequest request = ReviewTicketRequest.builder()
+                .subCategoryIds(List.of(subCategory.getSubCategoryId()))
+                .isLifeThreatening(true)
+                .steps(List.of(reqStep1, reqStep2))
+                .build();
+
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        when(subCategoryRepository.findAllById(any())).thenReturn(List.of(subCategory));
+        when(stepRepository.findAllById(any())).thenReturn(List.of(step1Def, step2Def));
+        when(userRepository.findAllById(any())).thenReturn(List.of(staffUser, staff2));
+        when(ticketStepRepository.saveAll(any())).thenAnswer(inv -> {
+            List<TicketStep> list = inv.getArgument(0);
+            for (TicketStep ts : list) {
+                if (ts.getId() == null) {
+                    ts.setId(UUID.randomUUID());
+                }
+            }
+            return list;
+        });
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new TicketHistory());
+        when(ticketMapper.toTicketResponse(any(Ticket.class))).thenReturn(TicketResponse.builder().id(ticketId).build());
+
+        managerTicketService.reviewTicket(ticketId, request);
+
+        verify(notificationService, times(2)).notifyStepAssigned(any(TicketStep.class), eq(managerUser));
+        verify(notificationService, never()).notifyStepUnlockedForStaff(any(), any());
+    }
+
+    @Test
+    @DisplayName("updateTicketStepDeadline_notifiesTargetOverdueAndCascadedNonOverdueStaff")
+    void updateTicketStepDeadline_notifiesTargetOverdueAndCascadedNonOverdueStaff() {
+        mockCurrentUser(managerUser);
+        LocalDateTime oldDeadline1 = LocalDateTime.now().minusHours(1);
+        LocalDateTime oldDeadline2 = LocalDateTime.now().plusHours(2);
+        LocalDateTime newDeadline1 = LocalDateTime.now().plusHours(5);
+
+        Step masterStep1 = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 1").duration(2).build();
+        Step masterStep2 = Step.builder().stepId(UUID.randomUUID()).stepName("Bước 2").duration(3).build();
+
+        TicketStep step1 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(masterStep1)
+                .assignee(staffUser)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .deadline(oldDeadline1)
+                .createdAt(LocalDateTime.now().minusHours(5))
+                .isDeleted(false)
+                .build();
+
+        TicketStep step2 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(masterStep2)
+                .assignee(staffUser)
+                .status(AssignmentStatus.ASSIGNED)
+                .deadline(oldDeadline2)
+                .createdAt(LocalDateTime.now().minusHours(4))
+                .isDeleted(false)
+                .build();
+
+        when(ticketStepRepository.findById(step1.getId())).thenReturn(Optional.of(step1));
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketStepRepository.findByTicketTicketIdOrderByCreatedAtAsc(ticketId))
+                .thenReturn(new ArrayList<>(List.of(step1, step2)));
+        when(ticketStepRepository.saveAll(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketStepMapper.toTicketStepResponse(any())).thenReturn(TicketStepResponse.builder().id(step1.getId()).build());
+
+        UpdateTicketStepDeadlineRequest request = new UpdateTicketStepDeadlineRequest();
+        request.setDeadline(newDeadline1);
+
+        managerTicketService.updateTicketStepDeadline(step1.getId(), request);
+
+        verify(notificationService).notifyStepDeadlineUpdatedForStaff(
+                eq(step1), eq(oldDeadline1), eq(newDeadline1), eq(true), eq(managerUser)
+        );
+        verify(notificationService).notifyStepDeadlineUpdatedForStaff(
+                eq(step2), eq(oldDeadline2), eq(newDeadline1.plusHours(3)), eq(false), eq(managerUser)
+        );
+    }
+
+    @Test
+    @DisplayName("updateResolvedTicketStepStatus_assignedToInProgress_notifiesStaffUnlocked")
+    void updateResolvedTicketStepStatus_assignedToInProgress_notifiesStaffUnlocked() {
+        mockCurrentUser(managerUser);
+        TicketStep step = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(Step.builder().stepId(UUID.randomUUID()).stepName("Bước 1").build())
+                .assignee(staffUser)
+                .status(AssignmentStatus.ASSIGNED)
+                .dependsOn(new HashSet<>())
+                .build();
+
+        when(ticketStepRepository.findById(step.getId())).thenReturn(Optional.of(step));
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketStepMapper.toTicketStepResponse(any())).thenReturn(TicketStepResponse.builder().id(step.getId()).build());
+
+        managerTicketService.updateResolvedTicketStepStatus(step.getId(), AssignmentStatus.IN_PROGRESS, null);
+
+        verify(notificationService).notifyStepStarted(eq(step), eq(staffUser));
+        verify(notificationService).notifyStepUnlockedForStaff(eq(step), isNull());
     }
 }
