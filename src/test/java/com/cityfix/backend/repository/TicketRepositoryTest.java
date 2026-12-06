@@ -248,5 +248,64 @@ class TicketRepositoryTest {
                 .doesNotContain("make_interval")
                 .doesNotContain("excludeUserId");
     }
+
+    @Test
+    @DisplayName("findOtherTicketsWithoutRoutingRule_hasBalancedJpqlCountQueryAndNoCollectionEntityGraph")
+    void findOtherTicketsWithoutRoutingRule_hasBalancedJpqlCountQueryAndNoCollectionEntityGraph() throws Exception {
+        Method method = TicketRepository.class.getMethod(
+                "findOtherTicketsWithoutRoutingRule",
+                TicketStatus.class,
+                Pageable.class
+        );
+        Query query = method.getAnnotation(Query.class);
+        assertThat(query).isNotNull();
+        assertThat(query.nativeQuery()).isFalse();
+        assertBalancedParentheses(query.value());
+        assertBalancedParentheses(query.countQuery());
+        assertThat(query.value())
+                .contains("TicketStatus.CANCELLED")
+                .contains("IN ('khác', 'sự cố khác', 'khac', 'other')")
+                .contains("NOT EXISTS (")
+                .contains("FROM RoutingRule rr, TicketSubCategory tsc2");
+        assertThat(query.countQuery()).contains("SELECT COUNT(t) FROM Ticket t");
+
+        org.springframework.data.jpa.repository.EntityGraph eg =
+                method.getAnnotation(org.springframework.data.jpa.repository.EntityGraph.class);
+        assertThat(eg).isNotNull();
+        assertThat(eg.attributePaths())
+                .doesNotContain("subCategories")
+                .doesNotContain("steps")
+                .doesNotContain("images");
+    }
+
+    @Test
+    @DisplayName("routingRuleRepository_findAllSpecificationPageable_hasEntityGraphForDepartmentAndCategory")
+    void routingRuleRepository_findAllSpecificationPageable_hasEntityGraphForDepartmentAndCategory() throws Exception {
+        Method method = RoutingRuleRepository.class.getMethod(
+                "findAll",
+                org.springframework.data.jpa.domain.Specification.class,
+                Pageable.class
+        );
+        org.springframework.data.jpa.repository.EntityGraph eg =
+                method.getAnnotation(org.springframework.data.jpa.repository.EntityGraph.class);
+        assertThat(eg).isNotNull();
+        assertThat(eg.attributePaths()).containsExactlyInAnyOrder("department", "category");
+    }
+
+    @Test
+    @DisplayName("countTicketDashboardMetrics_usesSingleAggregateFilterNativeQuery")
+    void countTicketDashboardMetrics_usesSingleAggregateFilterNativeQuery() throws Exception {
+        Method method = TicketRepository.class.getMethod(
+                "countTicketDashboardMetrics",
+                java.time.LocalDateTime.class,
+                Collection.class,
+                Collection.class
+        );
+        Query query = method.getAnnotation(Query.class);
+        assertThat(query).isNotNull();
+        assertThat(query.nativeQuery()).isTrue();
+        assertBalancedParentheses(query.value());
+        assertThat(query.value()).contains("FILTER (WHERE");
+    }
 }
 

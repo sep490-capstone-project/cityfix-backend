@@ -55,6 +55,8 @@ public class StaffTicketServiceTest {
     @Mock
     private UserRepository userRepository;
     @Mock
+    private UserDepartmentRepository userDepartmentRepository;
+    @Mock
     private TicketMapper ticketMapper;
     @Mock
     private TicketHistoryMapper ticketHistoryMapper;
@@ -613,5 +615,50 @@ public class StaffTicketServiceTest {
                 .isEqualTo(ErrorCode.STEP_DEADLINE_EXCEEDED);
 
         verify(ticketStepRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateTicketStatus_withDetachedStaffPrincipalSameDepartment_resolvesDepartmentViaRepositoryAndSucceeds")
+    void updateTicketStatus_withDetachedStaffPrincipalSameDepartment_resolvesDepartmentViaRepositoryAndSucceeds() {
+        User detachedStaff = spy(new User());
+        detachedStaff.setUserId(UUID.randomUUID());
+        detachedStaff.setEmail("detached-staff@cityfix.com");
+        detachedStaff.setRole(new Role(UUID.randomUUID(), "STAFF"));
+        lenient().when(detachedStaff.getUserDepartments())
+                .thenThrow(new org.hibernate.LazyInitializationException("detached principal"));
+
+        SecurityContextHolder.setContext(securityContext);
+        when(securityContext.getAuthentication()).thenReturn(
+                new UsernamePasswordAuthenticationToken(detachedStaff, null, Collections.emptyList())
+        );
+
+        User colleagueAssignee = new User();
+        colleagueAssignee.setUserId(UUID.randomUUID());
+        colleagueAssignee.setEmail("colleague@cityfix.com");
+        colleagueAssignee.setRole(new Role(UUID.randomUUID(), "STAFF"));
+
+        TicketStep step = new TicketStep();
+        step.setId(UUID.randomUUID());
+        step.setStatus(AssignmentStatus.ASSIGNED);
+        step.setAssignee(colleagueAssignee);
+        step.setTicket(ticket);
+        ticket.getSteps().add(step);
+
+        when(userDepartmentRepository.findDepartmentsByUserId(detachedStaff.getUserId()))
+                .thenReturn(List.of(department));
+        when(userDepartmentRepository.findDepartmentsByUserId(colleagueAssignee.getUserId()))
+                .thenReturn(List.of(department));
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        when(ticketRepository.save(any(Ticket.class))).thenReturn(ticket);
+        when(ticketMapper.toTicketResponse(any(Ticket.class))).thenReturn(TicketResponse.builder().build());
+
+        UpdateStaffTicketStatusRequest request = new UpdateStaffTicketStatusRequest("bắt đầu xử lý");
+        TicketResponse response = staffTicketService.updateTicketStatus(ticketId, TicketStatus.IN_PROGRESS, request);
+
+        assertThat(response).isNotNull();
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
+        verify(userDepartmentRepository, atLeastOnce()).findDepartmentsByUserId(detachedStaff.getUserId());
+        verify(userDepartmentRepository, atLeastOnce()).findDepartmentsByUserId(colleagueAssignee.getUserId());
+        verify(detachedStaff, never()).getUserDepartments();
     }
 }

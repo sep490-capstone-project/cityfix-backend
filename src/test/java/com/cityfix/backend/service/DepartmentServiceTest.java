@@ -603,10 +603,10 @@ class DepartmentServiceTest {
         UserDepartment ud2 = UserDepartment.builder().user(blockedStaff).department(mockDepartment).createdAt(LocalDateTime.now()).build();
         UserDepartment ud3 = UserDepartment.builder().user(managerUser).department(mockDepartment).createdAt(LocalDateTime.now()).build();
 
-        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCatId)).thenReturn(Optional.of(subCat));
-        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(catId))
+        when(subCategoryRepository.findBySubCategoryIdInAndIsDeletedFalse(anyCollection())).thenReturn(List.of(subCat));
+        when(routingRuleRepository.findByCategoryCategoryIdInAndIsDeletedFalse(anyCollection()))
                 .thenReturn(List.of(rule));
-        when(userDepartmentRepository.findDepartmentUsersWithRole(departmentId))
+        when(userDepartmentRepository.findDepartmentUsersWithRoleByDepartmentIdIn(anyCollection()))
                 .thenReturn(List.of(ud1, ud2, ud3));
 
         List<DepartmentUserResponse> result = departmentService.getDepartmentStaffBySubCategoryIds(
@@ -669,12 +669,10 @@ class DepartmentServiceTest {
         UserDepartment udDept2Shared = UserDepartment.builder().user(sharedStaff).department(dept2).createdAt(LocalDateTime.now()).build();
         UserDepartment udDept2Only = UserDepartment.builder().user(dept2OnlyStaff).department(dept2).createdAt(LocalDateTime.now()).build();
 
-        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCatId1)).thenReturn(Optional.of(subCat1));
-        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCatId2)).thenReturn(Optional.of(subCat2));
-        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(catId1)).thenReturn(List.of(rule1));
-        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(catId2)).thenReturn(List.of(rule2));
-        when(userDepartmentRepository.findDepartmentUsersWithRole(departmentId)).thenReturn(List.of(udDept1Shared));
-        when(userDepartmentRepository.findDepartmentUsersWithRole(deptId2)).thenReturn(List.of(udDept2Shared, udDept2Only));
+        when(subCategoryRepository.findBySubCategoryIdInAndIsDeletedFalse(anyCollection())).thenReturn(List.of(subCat1, subCat2));
+        when(routingRuleRepository.findByCategoryCategoryIdInAndIsDeletedFalse(anyCollection())).thenReturn(List.of(rule1, rule2));
+        when(userDepartmentRepository.findDepartmentUsersWithRoleByDepartmentIdIn(anyCollection()))
+                .thenReturn(List.of(udDept1Shared, udDept2Shared, udDept2Only));
 
         List<DepartmentUserResponse> result = departmentService.getDepartmentStaffBySubCategoryIds(
                 List.of(subCatId1, subCatId2, subCatId1), "TP.HCM", "đức nhuận");
@@ -714,12 +712,13 @@ class DepartmentServiceTest {
         User staff1 = User.builder().userId(UUID.randomUUID()).email("s1@cityfix.vn").role(staffRole).status(UserStatus.ACTIVE).build();
         User staff2 = User.builder().userId(UUID.randomUUID()).email("s2@cityfix.vn").role(staffRole).status(UserStatus.ACTIVE).build();
 
-        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCatId)).thenReturn(Optional.of(subCat));
-        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(catId)).thenReturn(List.of(ruleHcm, ruleHn));
-        when(userDepartmentRepository.findDepartmentUsersWithRole(departmentId))
-                .thenReturn(List.of(UserDepartment.builder().user(staff1).department(mockDepartment).build()));
-        when(userDepartmentRepository.findDepartmentUsersWithRole(deptId2))
-                .thenReturn(List.of(UserDepartment.builder().user(staff2).department(dept2).build()));
+        when(subCategoryRepository.findBySubCategoryIdInAndIsDeletedFalse(anyCollection())).thenReturn(List.of(subCat));
+        when(routingRuleRepository.findByCategoryCategoryIdInAndIsDeletedFalse(anyCollection())).thenReturn(List.of(ruleHcm, ruleHn));
+        when(userDepartmentRepository.findDepartmentUsersWithRoleByDepartmentIdIn(anyCollection()))
+                .thenReturn(List.of(
+                        UserDepartment.builder().user(staff1).department(mockDepartment).build(),
+                        UserDepartment.builder().user(staff2).department(dept2).build()
+                ));
 
         List<DepartmentUserResponse> result = departmentService.getDepartmentStaffBySubCategoryIds(
                 List.of(subCatId), null, "   ");
@@ -756,13 +755,14 @@ class DepartmentServiceTest {
         User staff1 = User.builder().userId(UUID.randomUUID()).email("s1@cityfix.vn").role(staffRole).status(UserStatus.ACTIVE).build();
         User staff2 = User.builder().userId(UUID.randomUUID()).email("s2@cityfix.vn").role(staffRole).status(UserStatus.ACTIVE).build();
 
-        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCatId)).thenReturn(Optional.of(subCat));
-        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(catId))
+        when(subCategoryRepository.findBySubCategoryIdInAndIsDeletedFalse(anyCollection())).thenReturn(List.of(subCat));
+        when(routingRuleRepository.findByCategoryCategoryIdInAndIsDeletedFalse(anyCollection()))
                 .thenReturn(List.of(ruleHcm1, ruleHcm2, ruleHn));
-        when(userDepartmentRepository.findDepartmentUsersWithRole(departmentId))
-                .thenReturn(List.of(UserDepartment.builder().user(staff1).department(mockDepartment).build()));
-        when(userDepartmentRepository.findDepartmentUsersWithRole(deptHcm2Id))
-                .thenReturn(List.of(UserDepartment.builder().user(staff2).department(deptHcm2).build()));
+        when(userDepartmentRepository.findDepartmentUsersWithRoleByDepartmentIdIn(eq(java.util.Set.of(departmentId, deptHcm2Id))))
+                .thenReturn(List.of(
+                        UserDepartment.builder().user(staff1).department(mockDepartment).build(),
+                        UserDepartment.builder().user(staff2).department(deptHcm2).build()
+                ));
 
         List<DepartmentUserResponse> result = departmentService.getDepartmentStaffBySubCategoryIds(
                 List.of(subCatId), "TPHCM", null);
@@ -770,7 +770,6 @@ class DepartmentServiceTest {
         assertThat(result).hasSize(2);
         assertThat(result).extracting(DepartmentUserResponse::getUserId)
                 .containsExactly(staff1.getUserId(), staff2.getUserId());
-        verify(userDepartmentRepository, never()).findDepartmentUsersWithRole(deptHnId);
     }
 
     @Test
@@ -800,13 +799,14 @@ class DepartmentServiceTest {
         User staff1 = User.builder().userId(UUID.randomUUID()).email("s1@cityfix.vn").role(staffRole).status(UserStatus.ACTIVE).build();
         User staff2 = User.builder().userId(UUID.randomUUID()).email("s2@cityfix.vn").role(staffRole).status(UserStatus.ACTIVE).build();
 
-        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCatId)).thenReturn(Optional.of(subCat));
-        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(catId))
+        when(subCategoryRepository.findBySubCategoryIdInAndIsDeletedFalse(anyCollection())).thenReturn(List.of(subCat));
+        when(routingRuleRepository.findByCategoryCategoryIdInAndIsDeletedFalse(anyCollection()))
                 .thenReturn(List.of(ruleProvA, ruleProvB, ruleOtherWard));
-        when(userDepartmentRepository.findDepartmentUsersWithRole(departmentId))
-                .thenReturn(List.of(UserDepartment.builder().user(staff1).department(mockDepartment).build()));
-        when(userDepartmentRepository.findDepartmentUsersWithRole(deptOtherProvId))
-                .thenReturn(List.of(UserDepartment.builder().user(staff2).department(deptOtherProv).build()));
+        when(userDepartmentRepository.findDepartmentUsersWithRoleByDepartmentIdIn(eq(java.util.Set.of(departmentId, deptOtherProvId))))
+                .thenReturn(List.of(
+                        UserDepartment.builder().user(staff1).department(mockDepartment).build(),
+                        UserDepartment.builder().user(staff2).department(deptOtherProv).build()
+                ));
 
         List<DepartmentUserResponse> result = departmentService.getDepartmentStaffBySubCategoryIds(
                 List.of(subCatId), "  ", "tân định");
@@ -814,7 +814,6 @@ class DepartmentServiceTest {
         assertThat(result).hasSize(2);
         assertThat(result).extracting(DepartmentUserResponse::getUserId)
                 .containsExactly(staff1.getUserId(), staff2.getUserId());
-        verify(userDepartmentRepository, never()).findDepartmentUsersWithRole(deptDifferentWardId);
     }
 
     @Test
@@ -825,15 +824,15 @@ class DepartmentServiceTest {
         Category category = Category.builder().categoryId(catId).name("Giao thông").isActive(true).build();
         SubCategory subCat = SubCategory.builder().subCategoryId(subCatId).name("Ổ gà").category(category).isActive(true).build();
 
-        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCatId)).thenReturn(Optional.of(subCat));
-        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(catId))
+        when(subCategoryRepository.findBySubCategoryIdInAndIsDeletedFalse(anyCollection())).thenReturn(List.of(subCat));
+        when(routingRuleRepository.findByCategoryCategoryIdInAndIsDeletedFalse(anyCollection()))
                 .thenReturn(List.of());
 
         List<DepartmentUserResponse> result = departmentService.getDepartmentStaffBySubCategoryIds(
                 List.of(subCatId), "Tỉnh Cà Mau", "Phường 1");
 
         assertThat(result).isNotNull().isEmpty();
-        verify(userDepartmentRepository, never()).findDepartmentUsersWithRole(any());
+        verify(userDepartmentRepository, never()).findDepartmentUsersWithRoleByDepartmentIdIn(any());
     }
 
     @Test
@@ -844,8 +843,7 @@ class DepartmentServiceTest {
         Category category = Category.builder().categoryId(UUID.randomUUID()).name("Giao thông").isActive(true).build();
         SubCategory subCat1 = SubCategory.builder().subCategoryId(subCatId1).name("Ổ gà").category(category).isActive(true).build();
 
-        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCatId1)).thenReturn(Optional.of(subCat1));
-        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCatId2)).thenReturn(Optional.empty());
+        when(subCategoryRepository.findBySubCategoryIdInAndIsDeletedFalse(anyCollection())).thenReturn(List.of(subCat1));
 
         assertThatThrownBy(() -> departmentService.getDepartmentStaffBySubCategoryIds(List.of(subCatId1, subCatId2), "TP.HCM", "Phường 1"))
                 .isInstanceOf(AppException.class)

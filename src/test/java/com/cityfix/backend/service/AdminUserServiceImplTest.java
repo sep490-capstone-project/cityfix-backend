@@ -96,7 +96,7 @@ class AdminUserServiceImplTest {
     @DisplayName("getAllUsers_returnsList")
     void getAllUsers_returnsList() {
         when(userRepository.findAllByIsDeletedFalse()).thenReturn(List.of(user));
-        when(userDepartmentRepository.findDepartmentsByUserId(userId)).thenReturn(List.of());
+        when(userDepartmentRepository.findActiveMappingsWithDepartmentByUserIdIn(List.of(userId))).thenReturn(List.of());
 
         List<AdminUserResponse> result = adminUserService.getAllUsers();
 
@@ -112,6 +112,22 @@ class AdminUserServiceImplTest {
         List<AdminUserResponse> result = adminUserService.getAllUsers();
 
         assertThat(result).isNotNull().isEmpty();
+    }
+
+    @Test
+    @DisplayName("getAllUsers_userWithoutDepartments_doesNotAccessLazyUserDepartments")
+    void getAllUsers_userWithoutDepartments_doesNotAccessLazyUserDepartments() {
+        User citizenSpy = spy(user);
+        when(userRepository.findAllByIsDeletedFalse()).thenReturn(List.of(citizenSpy));
+        when(userDepartmentRepository.findActiveMappingsWithDepartmentByUserIdIn(List.of(userId)))
+                .thenReturn(List.of());
+
+        List<AdminUserResponse> result = adminUserService.getAllUsers();
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getDepartmentId()).isNull();
+        assertThat(result.get(0).getDepartments()).isEmpty();
+        verify(citizenSpy, never()).getUserDepartments();
     }
 
     @Test

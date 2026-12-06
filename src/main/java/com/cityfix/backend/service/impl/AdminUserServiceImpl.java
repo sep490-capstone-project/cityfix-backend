@@ -37,8 +37,31 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     @Transactional(readOnly = true)
     public List<AdminUserResponse> getAllUsers() {
-        return userRepository.findAllByIsDeletedFalse().stream()
-                .map(this::mapToResponse)
+        List<User> users = userRepository.findAllByIsDeletedFalse();
+        if (users == null || users.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<UUID> userIds = users.stream()
+                .map(User::getUserId)
+                .filter(Objects::nonNull)
+                .toList();
+
+        Map<UUID, List<Department>> deptsByUserId = new HashMap<>();
+        if (!userIds.isEmpty()) {
+            List<UserDepartment> mappings = userDepartmentRepository.findActiveMappingsWithDepartmentByUserIdIn(userIds);
+            if (mappings != null) {
+                for (UserDepartment ud : mappings) {
+                    if (ud != null && ud.getUser() != null && ud.getUser().getUserId() != null
+                            && ud.getDepartment() != null && !ud.getDepartment().isDeleted()) {
+                        deptsByUserId.computeIfAbsent(ud.getUser().getUserId(), k -> new ArrayList<>())
+                                .add(ud.getDepartment());
+                    }
+                }
+            }
+        }
+
+        return users.stream()
+                .map(u -> mapToResponse(u, deptsByUserId.getOrDefault(u.getUserId(), Collections.emptyList()), false))
                 .collect(Collectors.toList());
     }
 
@@ -253,7 +276,12 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     private AdminUserResponse mapToResponse(User user) {
         List<Department> userDepts = userDepartmentRepository.findDepartmentsByUserId(user.getUserId());
-        if ((userDepts == null || userDepts.isEmpty()) && user.getUserDepartments() != null) {
+        return mapToResponse(user, userDepts, true);
+    }
+
+    private AdminUserResponse mapToResponse(User user, List<Department> preloadedDepts, boolean allowLazyFallback) {
+        List<Department> userDepts = preloadedDepts;
+        if (allowLazyFallback && (userDepts == null || userDepts.isEmpty()) && user.getUserDepartments() != null) {
             try {
                 userDepts = user.getUserDepartments().stream()
                         .filter(ud -> ud != null && ud.getDepartment() != null && !ud.getDepartment().isDeleted())

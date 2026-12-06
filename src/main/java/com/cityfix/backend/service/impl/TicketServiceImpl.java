@@ -120,6 +120,10 @@ public class TicketServiceImpl implements TicketService {
     private final GeometryFactory geometryFactory = new GeometryFactory(new PrecisionModel(), 4326);
 
     private User getCurrentUser() {
+        Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
+        if (principalOpt.isPresent() && principalOpt.get().getUserId() != null) {
+            return principalOpt.get();
+        }
         String email = SecurityUtils.getCurrentUserEmail();
         return userRepository.findByEmail(email)
                 .or(SecurityUtils::getCurrentUserPrincipal)

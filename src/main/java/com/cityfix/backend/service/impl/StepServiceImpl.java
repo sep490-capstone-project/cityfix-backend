@@ -112,6 +112,7 @@ public class StepServiceImpl implements StepService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<StepResponse> getAllSteps() {
         return stepRepository.findByIsDeletedFalse().stream()
                 .map(stepMapper::toResponse)
@@ -119,6 +120,7 @@ public class StepServiceImpl implements StepService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<StepResponse> getStepsBySubCategoryId(UUID subCategoryId) {
         if (subCategoryId == null) {
             return Collections.emptyList();
@@ -129,6 +131,7 @@ public class StepServiceImpl implements StepService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<StepResponse> getStepsBySubCategoryIds(List<UUID> subCategoryIds) {
         if (subCategoryIds == null || subCategoryIds.isEmpty()) {
             return Collections.emptyList();

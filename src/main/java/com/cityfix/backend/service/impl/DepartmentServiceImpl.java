@@ -29,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -117,7 +118,34 @@ public class DepartmentServiceImpl implements DepartmentService {
         } else {
             page = departmentRepository.findAll(pageable);
         }
-        return page.map(departmentMapper::toResponse);
+
+        List<Department> content = page.getContent();
+        if (content.isEmpty()) {
+            return page.map(departmentMapper::toResponse);
+        }
+
+        List<UUID> deptIds = content.stream()
+                .map(Department::getDepartmentId)
+                .filter(Objects::nonNull)
+                .toList();
+
+        Map<UUID, Integer> officerCounts = new HashMap<>();
+        if (!deptIds.isEmpty()) {
+            List<Object[]> rawCounts = userDepartmentRepository.countActiveOfficersByDepartmentIdIn(deptIds);
+            if (rawCounts != null) {
+                for (Object[] row : rawCounts) {
+                    if (row != null && row.length >= 2 && row[0] instanceof UUID deptId && row[1] instanceof Number cnt) {
+                        officerCounts.put(deptId, cnt.intValue());
+                    }
+                }
+            }
+        }
+
+        return page.map(dept -> {
+            int count = dept.getDepartmentId() != null ? officerCounts.getOrDefault(dept.getDepartmentId(), 0) : 0;
+            DepartmentResponse resp = departmentMapper.toResponseWithOfficerCount(dept, count);
+            return resp != null ? resp : departmentMapper.toResponse(dept);
+        });
     }
 
     @Override
@@ -205,20 +233,32 @@ public class DepartmentServiceImpl implements DepartmentService {
             throw new AppException(ErrorCode.INVALID_REQUEST);
         }
 
+        List<SubCategory> foundSubCategories = subCategoryRepository.findBySubCategoryIdInAndIsDeletedFalse(distinctSubCategoryIds);
+        Map<UUID, SubCategory> subCatById = (foundSubCategories != null ? foundSubCategories : Collections.<SubCategory>emptyList())
+                .stream()
+                .filter(sc -> sc != null && sc.getSubCategoryId() != null)
+                .collect(Collectors.toMap(SubCategory::getSubCategoryId, sc -> sc, (a, b) -> a));
+
         Set<UUID> categoryIds = new LinkedHashSet<>();
         for (UUID subCatId : distinctSubCategoryIds) {
-            SubCategory subCategory = subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCatId)
-                    .orElseThrow(() -> new AppException(ErrorCode.SUBCATEGORY_NOT_FOUND));
-
-            if (!subCategory.isActive() || subCategory.isDeleted()
+            SubCategory subCategory = subCatById.get(subCatId);
+            if (subCategory == null
+                    || !subCategory.isActive() || subCategory.isDeleted()
                     || subCategory.getCategory() == null || subCategory.getCategory().isDeleted()) {
                 throw new AppException(ErrorCode.SUBCATEGORY_NOT_FOUND);
             }
             categoryIds.add(subCategory.getCategory().getCategoryId());
         }
 
+        List<RoutingRule> allCategoryRules = routingRuleRepository.findByCategoryCategoryIdInAndIsDeletedFalse(categoryIds);
+        Map<UUID, List<RoutingRule>> rulesByCategoryId = (allCategoryRules != null ? allCategoryRules : Collections.<RoutingRule>emptyList())
+                .stream()
+                .filter(r -> r != null && r.getCategory() != null && r.getCategory().getCategoryId() != null)
+                .collect(Collectors.groupingBy(r -> r.getCategory().getCategoryId()));
+
         Set<UUID> matchedDepartmentIds = categoryIds.stream()
-                .flatMap(catId -> findMatchingDepartmentIdsForCategory(catId, province, ward).stream())
+                .flatMap(catId -> findMatchingDepartmentIdsForCategory(
+                        rulesByCategoryId.getOrDefault(catId, Collections.emptyList()), province, ward).stream())
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
         if (matchedDepartmentIds.isEmpty()) {
@@ -226,10 +266,9 @@ public class DepartmentServiceImpl implements DepartmentService {
         }
 
         Map<UUID, DepartmentUserResponse> staffMap = new LinkedHashMap<>();
-        for (UUID departmentId : matchedDepartmentIds) {
-            List<UserDepartment> mappings = userDepartmentRepository.findDepartmentUsersWithRole(departmentId);
-            if (mappings == null) continue;
-            for (UserDepartment ud : mappings) {
+        List<UserDepartment> allMappings = userDepartmentRepository.findDepartmentUsersWithRoleByDepartmentIdIn(matchedDepartmentIds);
+        if (allMappings != null) {
+            for (UserDepartment ud : allMappings) {
                 if (isActiveStaffMapping(ud)) {
                     UUID userId = ud.getUser().getUserId();
                     staffMap.computeIfAbsent(userId, k -> departmentMapper.toDepartmentUserResponse(ud));
@@ -251,14 +290,13 @@ public class DepartmentServiceImpl implements DepartmentService {
                 && "STAFF".equalsIgnoreCase(u.getRole().getRoleName());
     }
 
-    private Set<UUID> findMatchingDepartmentIdsForCategory(UUID categoryId, String province, String ward) {
+    private Set<UUID> findMatchingDepartmentIdsForCategory(List<RoutingRule> categoryRules, String province, String ward) {
         boolean hasProvince = province != null && !province.isBlank();
         boolean hasWard = ward != null && !ward.isBlank();
 
         String normProvince = hasProvince ? normalizeLocationName(province, "PROVINCE") : "";
         String normWard = hasWard ? normalizeLocationName(ward, "WARD") : "";
 
-        List<RoutingRule> categoryRules = routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(categoryId);
         if (categoryRules == null || categoryRules.isEmpty()) {
             return Collections.emptySet();
         }
