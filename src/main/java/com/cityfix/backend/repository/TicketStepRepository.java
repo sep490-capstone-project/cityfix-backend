@@ -22,6 +22,9 @@ public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
     @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile"})
     java.util.Optional<TicketStep> findById(UUID id);
 
+    @EntityGraph(attributePaths = {"ticket", "ticket.ticketLocation", "ticket.ticketAssessment", "step"})
+    List<TicketStep> findAllByIdIn(Collection<UUID> ids);
+
     @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile"})
     List<TicketStep> findByTicketTicketId(UUID ticketId);
 
@@ -61,6 +64,7 @@ public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
         """)
     Page<TicketStep> findByAssigneeDepartmentDepartmentIdAndStatusIn(@Param("departmentId") UUID departmentId, @Param("statuses") List<AssignmentStatus> statuses, Pageable pageable);
 
+    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
     @Query("""
         SELECT DISTINCT ts.ticket FROM TicketStep ts
         WHERE ts.status IN :statuses
@@ -73,9 +77,11 @@ public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
         """)
     Page<Ticket> findDistinctTicketsByDepartmentAndStatusIn(@Param("departmentId") UUID departmentId, @Param("statuses") List<AssignmentStatus> statuses, Pageable pageable);
 
+    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
     @Query("SELECT DISTINCT ts.ticket FROM TicketStep ts WHERE ts.assignee.userId = :staffId AND ts.status IN :statuses")
     Page<Ticket> findDistinctTicketsByAssigneeUserIdAndStatusIn(@Param("staffId") UUID staffId, @Param("statuses") List<AssignmentStatus> statuses, Pageable pageable);
 
+    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
     @Query("SELECT DISTINCT ts.ticket FROM TicketStep ts WHERE ts.assignee.userId = :staffId AND ts.isDeleted = false")
     Page<Ticket> findDistinctTicketsByAssigneeUserId(@Param("staffId") UUID staffId, Pageable pageable);
 

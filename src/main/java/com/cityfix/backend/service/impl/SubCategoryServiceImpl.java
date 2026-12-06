@@ -81,6 +81,7 @@ public class SubCategoryServiceImpl implements SubCategoryService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public SubCategoryResponse getSubCategory(UUID id) {
         return subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(id)
                 .map(subCategoryMapper::toResponse)
@@ -88,6 +89,7 @@ public class SubCategoryServiceImpl implements SubCategoryService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<SubCategoryResponse> getAllSubCategories() {
         return subCategoryRepository.findByIsDeletedFalse().stream()
                 .map(subCategoryMapper::toResponse)
@@ -95,6 +97,7 @@ public class SubCategoryServiceImpl implements SubCategoryService {
     }
 
     @Override
+    @Transactional(readOnly = true)
     public List<SubCategoryResponse> getSubCategoriesByCategoryId(UUID categoryId) {
         return subCategoryRepository.findByCategory_CategoryIdAndIsActiveTrueAndIsDeletedFalse(categoryId).stream()
                 .map(subCategoryMapper::toResponse)

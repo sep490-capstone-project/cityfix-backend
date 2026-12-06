@@ -425,7 +425,7 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
         if (stepIds.isEmpty()) {
             return Collections.emptyMap();
         }
-        List<TicketStep> steps = ticketStepRepository.findAllById(stepIds);
+        List<TicketStep> steps = ticketStepRepository.findAllByIdIn(stepIds);
         if (steps == null || steps.isEmpty()) {
             return Collections.emptyMap();
         }
@@ -492,6 +492,10 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
     }
 
     private User getCurrentUser() {
+        Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
+        if (principalOpt.isPresent() && principalOpt.get().getUserId() != null) {
+            return principalOpt.get();
+        }
         String email = SecurityUtils.getCurrentUserEmail();
         return userRepository.findByEmail(email)
                 .or(SecurityUtils::getCurrentUserPrincipal)

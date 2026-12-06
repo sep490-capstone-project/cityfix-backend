@@ -45,6 +45,10 @@ public class RatingServiceImpl implements RatingService {
     private final RatingFrustrationAnalysisService ratingFrustrationAnalysisService;
 
     private User getCurrentUser() {
+        java.util.Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
+        if (principalOpt.isPresent() && principalOpt.get().getUserId() != null) {
+            return principalOpt.get();
+        }
         String email = SecurityUtils.getCurrentUserEmail();
         return userRepository.findByEmail(email)
                 .or(SecurityUtils::getCurrentUserPrincipal)

@@ -68,10 +68,39 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
 
     private User getCurrentUser() {
+        Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
+        if (principalOpt.isPresent() && principalOpt.get().getUserId() != null) {
+            return principalOpt.get();
+        }
         String email = SecurityUtils.getCurrentUserEmail();
         return userRepository.findByEmail(email)
                 .or(SecurityUtils::getCurrentUserPrincipal)
                 .orElseThrow(() -> new AppException(ErrorCode.ACCOUNT_NOT_FOUND));
+    }
+
+    private Page<Ticket> hydrateTicketPageSubCategories(Page<Ticket> ticketsPage, Pageable pageable) {
+        if (ticketsPage == null || ticketsPage.isEmpty()) {
+            return ticketsPage;
+        }
+        List<Ticket> pageTickets = ticketsPage.getContent();
+        List<UUID> ticketIds = pageTickets.stream()
+                .map(Ticket::getTicketId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (ticketIds.isEmpty()) {
+            return ticketsPage;
+        }
+        List<Ticket> hydrated = ticketRepository.findAllWithSubCategoriesByTicketIdIn(ticketIds);
+        if (hydrated == null || hydrated.isEmpty()) {
+            return ticketsPage;
+        }
+        Map<UUID, Ticket> hydratedById = hydrated.stream()
+                .filter(t -> t != null && t.getTicketId() != null)
+                .collect(Collectors.toMap(Ticket::getTicketId, t -> t, (a, b) -> a));
+        List<Ticket> ordered = pageTickets.stream()
+                .map(t -> t != null && t.getTicketId() != null ? hydratedById.getOrDefault(t.getTicketId(), t) : t)
+                .toList();
+        return new PageImpl<>(ordered, pageable, ticketsPage.getTotalElements());
     }
 
     private boolean isManager(User user) {
@@ -222,6 +251,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             tickets = ticketRepository.findInitiatedTicketsByDepartmentIds(mgrDeptIds, pageable);
         }
 
+        tickets = hydrateTicketPageSubCategories(tickets, pageable);
         Page<TicketResponse> responses = tickets.map(ticketMapper::toTicketResponse);
         enrichInitiatedTicketsDepartment(tickets.getContent(), responses.getContent());
         return responses;
@@ -257,7 +287,10 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             targetDeptIds = mgrDeptIds;
         }
 
-        Page<Ticket> tickets = ticketRepository.findTicketsByAssigneeDepartmentIds(targetDeptIds, pageable);
+        Page<Ticket> tickets = hydrateTicketPageSubCategories(
+                ticketRepository.findTicketsByAssigneeDepartmentIds(targetDeptIds, pageable),
+                pageable
+        );
 
         return tickets.map(ticket -> {
             TicketResponse response = ticketMapper.toTicketResponse(ticket);
@@ -322,8 +355,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             }
         }
 
-        Page<Ticket> tickets = ticketRepository.findTicketsByDepartmentAndCriteria(
-                targetDeptId, priority, status, pageable
+        Page<Ticket> tickets = hydrateTicketPageSubCategories(
+                ticketRepository.findTicketsByDepartmentAndCriteria(targetDeptId, priority, status, pageable),
+                pageable
         );
         Page<TicketResponse> responses = tickets.map(ticketMapper::toTicketResponse);
 

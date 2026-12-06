@@ -9,6 +9,7 @@ import com.cityfix.backend.mapper.TicketStepMapper;
 import com.cityfix.backend.model.dto.request.AdminTicketFilterRequest;
 import com.cityfix.backend.model.dto.response.*;
 import com.cityfix.backend.model.entity.*;
+import com.cityfix.backend.model.enums.TicketStatus;
 import com.cityfix.backend.repository.*;
 import com.cityfix.backend.repository.specification.TicketSpecification;
 import com.cityfix.backend.service.AdminTicketService;
@@ -43,6 +44,17 @@ public class AdminTicketServiceImpl implements AdminTicketService {
     @Transactional(readOnly = true)
     public Page<TicketResponse> getAllTickets(AdminTicketFilterRequest filter, Pageable pageable) {
         Page<Ticket> ticketsPage = ticketRepository.findAll(TicketSpecification.withFilter(filter), pageable);
+        return hydrateAndMapTicketPage(ticketsPage, pageable);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Page<TicketResponse> getOtherTickets(TicketStatus status, Pageable pageable) {
+        Page<Ticket> ticketsPage = ticketRepository.findOtherTicketsWithoutRoutingRule(status, pageable);
+        return hydrateAndMapTicketPage(ticketsPage, pageable);
+    }
+
+    private Page<TicketResponse> hydrateAndMapTicketPage(Page<Ticket> ticketsPage, Pageable pageable) {
         List<Ticket> pageTickets = ticketsPage.getContent();
         if (pageTickets.isEmpty()) {
             return new PageImpl<>(Collections.emptyList(), pageable, ticketsPage.getTotalElements());

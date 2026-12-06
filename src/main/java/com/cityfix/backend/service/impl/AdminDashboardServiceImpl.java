@@ -81,10 +81,28 @@ public class AdminDashboardServiceImpl implements AdminDashboardService {
         long cancelledTickets = ticketStatusCounts.getOrDefault(TicketStatus.CANCELLED, 0L);
         long totalTickets = ticketStatusCounts.values().stream().mapToLong(Long::longValue).sum();
 
-        long unassignedTickets = ticketRepository.countUnassignedTickets();
-        long needsManualReviewTickets = ticketRepository.countByNeedsManualReviewTrue();
-        long lifeThreateningTickets = ticketRepository.countActiveLifeThreateningTickets(TERMINAL_NON_ACTIVE_STATUSES);
-        long overdueTickets = ticketRepository.countOverdueTickets(now, CLOSED_TICKET_STATUSES);
+        List<String> terminalStatusNames = TERMINAL_NON_ACTIVE_STATUSES.stream().map(Enum::name).toList();
+        List<String> closedStatusNames = CLOSED_TICKET_STATUSES.stream().map(Enum::name).toList();
+        Object[] metricsRow = ticketRepository.countTicketDashboardMetrics(now, terminalStatusNames, closedStatusNames);
+        if (metricsRow != null && metricsRow.length == 1 && metricsRow[0] instanceof Object[] nested) {
+            metricsRow = nested;
+        }
+
+        long unassignedTickets;
+        long needsManualReviewTickets;
+        long lifeThreateningTickets;
+        long overdueTickets;
+        if (metricsRow != null && metricsRow.length >= 4) {
+            unassignedTickets = metricsRow[0] instanceof Number n ? n.longValue() : 0L;
+            needsManualReviewTickets = metricsRow[1] instanceof Number n ? n.longValue() : 0L;
+            lifeThreateningTickets = metricsRow[2] instanceof Number n ? n.longValue() : 0L;
+            overdueTickets = metricsRow[3] instanceof Number n ? n.longValue() : 0L;
+        } else {
+            unassignedTickets = ticketRepository.countUnassignedTickets();
+            needsManualReviewTickets = ticketRepository.countByNeedsManualReviewTrue();
+            lifeThreateningTickets = ticketRepository.countActiveLifeThreateningTickets(TERMINAL_NON_ACTIVE_STATUSES);
+            overdueTickets = ticketRepository.countOverdueTickets(now, CLOSED_TICKET_STATUSES);
+        }
 
         long validTickets = totalTickets - rejectedTickets - cancelledTickets;
         double overallResolutionRate = validTickets > 0

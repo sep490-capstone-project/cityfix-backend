@@ -56,6 +56,24 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
     );
 
     @Query(value = """
+        SELECT
+            COUNT(*) FILTER (WHERE NOT EXISTS (
+                SELECT 1 FROM ticket_step ts
+                WHERE ts.ticket_id = t.ticket_id AND ts.is_deleted = false AND ts.assignee_id IS NOT NULL
+            )) AS unassignedCount,
+            COUNT(*) FILTER (WHERE ta.needs_manual_review = true) AS needsManualReviewCount,
+            COUNT(*) FILTER (WHERE ta.is_life_threatening = true AND t.status NOT IN (:terminalStatuses)) AS activeLifeThreateningCount,
+            COUNT(*) FILTER (WHERE ta.deadline IS NOT NULL AND ta.deadline < :now AND t.status NOT IN (:closedStatuses)) AS overdueCount
+        FROM ticket t
+        LEFT JOIN ticket_assessment ta ON ta.ticket_id = t.ticket_id
+        """, nativeQuery = true)
+    Object[] countTicketDashboardMetrics(
+            @Param("now") java.time.LocalDateTime now,
+            @Param("terminalStatuses") java.util.Collection<String> terminalStatuses,
+            @Param("closedStatuses") java.util.Collection<String> closedStatuses
+    );
+
+    @Query(value = """
         SELECT t.ticket_id AS ticketId,
                t.description AS description,
                tl.address AS address,
@@ -154,10 +172,10 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
             @Param("currentTicketId") UUID currentTicketId
     );
 
-    @EntityGraph(attributePaths = {"subCategories.subCategory", "subCategories.subCategory.category", "ticketLocation", "ticketAssessment"})
+    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
     Page<Ticket> findByStatus(TicketStatus status, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"subCategories.subCategory", "subCategories.subCategory.category", "ticketLocation", "ticketAssessment"})
+    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
     @Query(value = """
         SELECT t FROM Ticket t
         LEFT JOIN t.ticketLocation tl
@@ -231,7 +249,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
             Pageable pageable
     );
 
-    @EntityGraph(attributePaths = {"subCategories.subCategory", "subCategories.subCategory.category", "ticketLocation", "ticketAssessment"})
+    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
     @Query(value = """
         SELECT t FROM Ticket t
         WHERE t.status = com.cityfix.backend.model.enums.TicketStatus.RESOLVED
@@ -274,7 +292,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         """)
     Page<Ticket> findResolvedTicketsWithAllStepsResolved(Pageable pageable);
 
-    @EntityGraph(attributePaths = {"subCategories.subCategory", "subCategories.subCategory.category", "ticketLocation", "ticketAssessment"})
+    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
     @Query(value = """
         SELECT t FROM Ticket t
         WHERE t.status = com.cityfix.backend.model.enums.TicketStatus.RESOLVED
@@ -355,7 +373,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
     """)
     Page<Ticket> findUpvotedTicketsByUserId(@Param("userId") UUID userId, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"subCategories.subCategory", "subCategories.subCategory.category", "ticketLocation", "ticketAssessment"})
+    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
     @Query(value = """
         SELECT t FROM Ticket t
         LEFT JOIN t.ticketLocation tl
@@ -480,7 +498,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
             Pageable pageable
     );
 
-    @EntityGraph(attributePaths = {"subCategories.subCategory", "subCategories.subCategory.category", "ticketLocation", "ticketAssessment"})
+    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
     @Query(value = """
         SELECT t FROM Ticket t
         WHERE EXISTS (
@@ -513,6 +531,108 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         """)
     Page<Ticket> findTicketsByAssigneeDepartmentIds(
             @Param("departmentIds") java.util.Collection<UUID> departmentIds,
+            Pageable pageable
+    );
+
+    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
+    @Query(value = """
+        SELECT t FROM Ticket t
+        LEFT JOIN t.ticketLocation tl
+        WHERE t.status <> com.cityfix.backend.model.enums.TicketStatus.CANCELLED
+          AND (:status IS NULL OR t.status = :status)
+          AND EXISTS (
+              SELECT 1 FROM TicketSubCategory tscOther
+              WHERE tscOther.ticket = t
+                AND LOWER(TRIM(tscOther.subCategory.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
+                AND LOWER(TRIM(tscOther.subCategory.category.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM TicketSubCategory tscSpecific
+              WHERE tscSpecific.ticket = t
+                AND (
+                    LOWER(TRIM(tscSpecific.subCategory.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
+                    OR LOWER(TRIM(tscSpecific.subCategory.category.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
+                )
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM RoutingRule rr, TicketSubCategory tsc2
+              WHERE tsc2.ticket = t
+                AND rr.category = tsc2.subCategory.category
+                AND rr.isDeleted = false
+                AND (
+                    rr.province IS NULL OR TRIM(rr.province) = ''
+                    OR (
+                        tl.address IS NOT NULL
+                        AND LOWER(tl.address) LIKE CONCAT(
+                            '%',
+                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
+                            '%'
+                        )
+                    )
+                )
+                AND (
+                    rr.ward IS NULL OR TRIM(rr.ward) = ''
+                    OR (
+                        tl.address IS NOT NULL
+                        AND LOWER(tl.address) LIKE CONCAT(
+                            '%',
+                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'đặc khu ', ''), 'xã ', ''), 'p.', ''), 'x.', ''), 'tt.', '')),
+                            '%'
+                        )
+                    )
+                )
+          )
+        """,
+        countQuery = """
+        SELECT COUNT(t) FROM Ticket t
+        LEFT JOIN t.ticketLocation tl
+        WHERE t.status <> com.cityfix.backend.model.enums.TicketStatus.CANCELLED
+          AND (:status IS NULL OR t.status = :status)
+          AND EXISTS (
+              SELECT 1 FROM TicketSubCategory tscOther
+              WHERE tscOther.ticket = t
+                AND LOWER(TRIM(tscOther.subCategory.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
+                AND LOWER(TRIM(tscOther.subCategory.category.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM TicketSubCategory tscSpecific
+              WHERE tscSpecific.ticket = t
+                AND (
+                    LOWER(TRIM(tscSpecific.subCategory.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
+                    OR LOWER(TRIM(tscSpecific.subCategory.category.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
+                )
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM RoutingRule rr, TicketSubCategory tsc2
+              WHERE tsc2.ticket = t
+                AND rr.category = tsc2.subCategory.category
+                AND rr.isDeleted = false
+                AND (
+                    rr.province IS NULL OR TRIM(rr.province) = ''
+                    OR (
+                        tl.address IS NOT NULL
+                        AND LOWER(tl.address) LIKE CONCAT(
+                            '%',
+                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
+                            '%'
+                        )
+                    )
+                )
+                AND (
+                    rr.ward IS NULL OR TRIM(rr.ward) = ''
+                    OR (
+                        tl.address IS NOT NULL
+                        AND LOWER(tl.address) LIKE CONCAT(
+                            '%',
+                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'đặc khu ', ''), 'xã ', ''), 'p.', ''), 'x.', ''), 'tt.', '')),
+                            '%'
+                        )
+                    )
+                )
+          )
+        """)
+    Page<Ticket> findOtherTicketsWithoutRoutingRule(
+            @Param("status") TicketStatus status,
             Pageable pageable
     );
 

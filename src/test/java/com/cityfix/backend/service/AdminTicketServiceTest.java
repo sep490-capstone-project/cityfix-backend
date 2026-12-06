@@ -383,4 +383,59 @@ class AdminTicketServiceTest {
         assertThat(detail.getHistories()).isEmpty();
         assertThat(detail.getRatings()).isEmpty();
     }
+
+    @Test
+    @DisplayName("getOtherTickets_withMatchingOtherTickets_hydratesSubCategoriesCreatorAndDepartment")
+    void getOtherTickets_withMatchingOtherTickets_hydratesSubCategoriesCreatorAndDepartment() {
+        Pageable pageable = PageRequest.of(0, 10);
+        Page<Ticket> page = new PageImpl<>(List.of(ticket), pageable, 1);
+
+        User assignee = User.builder()
+                .userId(UUID.randomUUID())
+                .fullName("Staff A")
+                .department(department)
+                .build();
+        TicketStep assignedStep = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .assignee(assignee)
+                .status(AssignmentStatus.ASSIGNED)
+                .build();
+
+        TicketResponse mapped = TicketResponse.builder()
+                .id(ticketId)
+                .description(ticket.getDescription())
+                .status(TicketStatus.INITIATED)
+                .build();
+
+        when(ticketRepository.findOtherTicketsWithoutRoutingRule(null, pageable)).thenReturn(page);
+        when(ticketRepository.findAllWithSubCategoriesByTicketIdIn(List.of(ticketId))).thenReturn(List.of(ticket));
+        when(ticketStepRepository.findByTicketTicketIdIn(List.of(ticketId))).thenReturn(List.of(assignedStep));
+        when(ticketMapper.toTicketResponse(ticket)).thenReturn(mapped);
+
+        Page<TicketResponse> result = adminTicketService.getOtherTickets(null, pageable);
+
+        assertThat(result.getTotalElements()).isEqualTo(1);
+        TicketResponse item = result.getContent().get(0);
+        assertThat(item.getId()).isEqualTo(ticketId);
+        assertThat(item.getCreatorFullName()).isEqualTo("Nguyen Van A");
+        assertThat(item.getAssigneeName()).isEqualTo("Staff A");
+        assertThat(item.getDepartmentId()).isEqualTo(departmentId);
+        assertThat(item.getDepartmentName()).isEqualTo("Sở Giao thông Vận tải");
+        verify(ticketRepository).findOtherTicketsWithoutRoutingRule(null, pageable);
+    }
+
+    @Test
+    @DisplayName("getOtherTickets_emptyPage_returnsEmptyWithoutExtraQueries")
+    void getOtherTickets_emptyPage_returnsEmptyWithoutExtraQueries() {
+        Pageable pageable = PageRequest.of(0, 10);
+        when(ticketRepository.findOtherTicketsWithoutRoutingRule(TicketStatus.INITIATED, pageable))
+                .thenReturn(Page.empty(pageable));
+
+        Page<TicketResponse> result = adminTicketService.getOtherTickets(TicketStatus.INITIATED, pageable);
+
+        assertThat(result).isEmpty();
+        verify(ticketRepository, never()).findAllWithSubCategoriesByTicketIdIn(any());
+        verify(ticketStepRepository, never()).findByTicketTicketIdIn(any());
+    }
 }
