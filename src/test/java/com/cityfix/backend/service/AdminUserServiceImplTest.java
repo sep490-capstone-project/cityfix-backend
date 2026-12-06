@@ -115,6 +115,22 @@ class AdminUserServiceImplTest {
     }
 
     @Test
+    @DisplayName("getAllUsers_userWithoutDepartments_doesNotAccessLazyUserDepartments")
+    void getAllUsers_userWithoutDepartments_doesNotAccessLazyUserDepartments() {
+        User citizenSpy = spy(user);
+        when(userRepository.findAllByIsDeletedFalse()).thenReturn(List.of(citizenSpy));
+        when(userDepartmentRepository.findActiveMappingsWithDepartmentByUserIdIn(List.of(userId)))
+                .thenReturn(List.of());
+
+        List<AdminUserResponse> result = adminUserService.getAllUsers();
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getDepartmentId()).isNull();
+        assertThat(result.get(0).getDepartments()).isEmpty();
+        verify(citizenSpy, never()).getUserDepartments();
+    }
+
+    @Test
     @DisplayName("createUser_validRequest_returnsResponse")
     void createUser_validRequest_returnsResponse() {
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));

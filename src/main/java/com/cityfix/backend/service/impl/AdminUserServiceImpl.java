@@ -61,7 +61,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
 
         return users.stream()
-                .map(u -> mapToResponse(u, deptsByUserId.get(u.getUserId())))
+                .map(u -> mapToResponse(u, deptsByUserId.getOrDefault(u.getUserId(), Collections.emptyList()), false))
                 .collect(Collectors.toList());
     }
 
@@ -276,12 +276,12 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     private AdminUserResponse mapToResponse(User user) {
         List<Department> userDepts = userDepartmentRepository.findDepartmentsByUserId(user.getUserId());
-        return mapToResponse(user, userDepts);
+        return mapToResponse(user, userDepts, true);
     }
 
-    private AdminUserResponse mapToResponse(User user, List<Department> preloadedDepts) {
+    private AdminUserResponse mapToResponse(User user, List<Department> preloadedDepts, boolean allowLazyFallback) {
         List<Department> userDepts = preloadedDepts;
-        if ((userDepts == null || userDepts.isEmpty()) && user.getUserDepartments() != null) {
+        if (allowLazyFallback && (userDepts == null || userDepts.isEmpty()) && user.getUserDepartments() != null) {
             try {
                 userDepts = user.getUserDepartments().stream()
                         .filter(ud -> ud != null && ud.getDepartment() != null && !ud.getDepartment().isDeleted())

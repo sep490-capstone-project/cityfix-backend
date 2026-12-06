@@ -40,6 +40,7 @@ public class StaffTicketServiceImpl implements StaffTicketService {
     private final TicketHistoryRepository ticketHistoryRepository;
     private final ResolutionEvidenceRepository resolutionEvidenceRepository;
     private final UserRepository userRepository;
+    private final UserDepartmentRepository userDepartmentRepository;
 
     private final TicketMapper ticketMapper;
     private final TicketHistoryMapper ticketHistoryMapper;
@@ -87,17 +88,29 @@ public class StaffTicketServiceImpl implements StaffTicketService {
     }
 
     private Set<UUID> extractUserDepartmentIds(User user) {
-        if (user == null || user.getUserDepartments() == null) {
+        if (user == null) {
             return Collections.emptySet();
         }
         Set<UUID> deptIds = new LinkedHashSet<>();
-        try {
-            for (UserDepartment ud : user.getUserDepartments()) {
-                if (ud != null && ud.getDepartment() != null && !ud.getDepartment().isDeleted() && ud.getDepartment().getDepartmentId() != null) {
-                    deptIds.add(ud.getDepartment().getDepartmentId());
+        if (user.getUserId() != null && userDepartmentRepository != null) {
+            List<Department> fromRepo = userDepartmentRepository.findDepartmentsByUserId(user.getUserId());
+            if (fromRepo != null) {
+                for (Department d : fromRepo) {
+                    if (d != null && !d.isDeleted() && d.getDepartmentId() != null) {
+                        deptIds.add(d.getDepartmentId());
+                    }
                 }
             }
-        } catch (Exception ignored) {
+        }
+        if (deptIds.isEmpty() && user.getUserDepartments() != null && org.hibernate.Hibernate.isInitialized(user.getUserDepartments())) {
+            try {
+                for (UserDepartment ud : user.getUserDepartments()) {
+                    if (ud != null && ud.getDepartment() != null && !ud.getDepartment().isDeleted() && ud.getDepartment().getDepartmentId() != null) {
+                        deptIds.add(ud.getDepartment().getDepartmentId());
+                    }
+                }
+            } catch (Exception ignored) {
+            }
         }
         return deptIds;
     }
