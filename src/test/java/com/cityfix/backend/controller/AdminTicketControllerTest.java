@@ -138,4 +138,22 @@ class AdminTicketControllerTest {
         assertThat(response.getBody().getData().getId()).isEqualTo(ticketId);
         assertThat(response.getBody().getData().getUpvoteCount()).isEqualTo(5L);
     }
+
+    @Test
+    @DisplayName("getOtherTickets_returns200OKAndDelegatesStatusAndPageable")
+    void getOtherTickets_returns200OKAndDelegatesStatusAndPageable() {
+        Pageable pageable = PageRequest.of(0, 10);
+        Page<TicketResponse> page = new PageImpl<>(List.of(sampleTicketResponse), pageable, 1);
+
+        when(adminTicketService.getOtherTickets(TicketStatus.INITIATED, pageable)).thenReturn(page);
+
+        ResponseEntity<BaseResponse<Page<TicketResponse>>> response =
+                adminTicketController.getOtherTickets(TicketStatus.INITIATED, pageable);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().isSuccess()).isTrue();
+        assertThat(response.getBody().getData().getTotalElements()).isEqualTo(1);
+        verify(adminTicketService).getOtherTickets(TicketStatus.INITIATED, pageable);
+    }
 }

@@ -83,6 +83,18 @@ public class AdminTicketController {
         return ResponseEntity.ok(BaseResponse.success("Lấy danh sách hồ sơ sự cố thành công", response));
     }
 
+    @GetMapping("/other")
+    @Operation(
+            summary = "Lấy danh sách hồ sơ sự cố thuộc phân loại 'Khác' chưa có quy tắc định tuyến",
+            description = "Dành cho System Admin xem các vé thuộc phân loại Category 'Khác' và SubCategory 'Khác', đồng thời không có RoutingRule phù hợp trong địa bàn của vé (loại trừ trạng thái CANCELLED)."
+    )
+    public ResponseEntity<BaseResponse<Page<TicketResponse>>> getOtherTickets(
+            @RequestParam(value = "status", required = false) TicketStatus status,
+            @PageableDefault(size = 10, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable) {
+        Page<TicketResponse> response = adminTicketService.getOtherTickets(status, pageable);
+        return ResponseEntity.ok(BaseResponse.success("Lấy danh sách hồ sơ sự cố phân loại Khác thành công", response));
+    }
+
     @GetMapping("/{id}")
     @Operation(
             summary = "Xem toàn bộ thông tin chi tiết của một hồ sơ sự cố bất kỳ (Read-only)",

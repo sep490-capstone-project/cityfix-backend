@@ -23,6 +23,9 @@ public interface SubCategoryRepository extends JpaRepository<SubCategory, UUID> 
     java.util.Optional<SubCategory> findBySubCategoryIdAndIsDeletedFalse(UUID id);
 
     @EntityGraph(attributePaths = {"category"})
+    List<SubCategory> findBySubCategoryIdInAndIsDeletedFalse(java.util.Collection<UUID> ids);
+
+    @EntityGraph(attributePaths = {"category"})
     java.util.Optional<SubCategory> findByNameAndIsDeletedFalse(String name);
 
     long countByIsDeletedFalse();

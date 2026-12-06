@@ -68,6 +68,10 @@ public class StaffTicketServiceImpl implements StaffTicketService {
     }
 
     private User getCurrentUser() {
+        Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
+        if (principalOpt.isPresent() && principalOpt.get().getUserId() != null) {
+            return principalOpt.get();
+        }
         String email = SecurityUtils.getCurrentUserEmail();
         return userRepository.findByEmail(email)
                 .or(SecurityUtils::getCurrentUserPrincipal)

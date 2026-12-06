@@ -464,7 +464,7 @@ class StaffDeadlineViolationServiceImplTest {
         when(violationRepository.findByStaff_UserIdAndDeadlineGreaterThanEqualAndDeadlineLessThanOrderByDeadlineDesc(
                 staff1.getUserId(), start, nextStart
         )).thenReturn(List.of(violation));
-        when(ticketStepRepository.findAllById(Set.of(stepId))).thenReturn(List.of(step));
+        when(ticketStepRepository.findAllByIdIn(Set.of(stepId))).thenReturn(List.of(step));
 
         StaffMonthlyDeadlineViolationResponse response = service.getMyMonthlyViolations(null, null);
 
@@ -561,7 +561,7 @@ class StaffDeadlineViolationServiceImplTest {
         when(violationRepository.findByStaff_UserIdInAndDeadlineGreaterThanEqualAndDeadlineLessThanOrderByDeadlineDesc(
                 any(), eq(LocalDateTime.of(2026, 5, 1, 0, 0)), eq(LocalDateTime.of(2026, 6, 1, 0, 0))
         )).thenReturn(List.of(v2, v1));
-        when(ticketStepRepository.findAllById(any())).thenReturn(Collections.emptyList());
+        when(ticketStepRepository.findAllByIdIn(any())).thenReturn(Collections.emptyList());
 
         List<StaffMonthlyDeadlineViolationResponse> result =
                 service.getDepartmentOrAllStaffMonthlyViolations(null, 5, 2026);

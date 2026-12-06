@@ -96,7 +96,7 @@ class AdminUserServiceImplTest {
     @DisplayName("getAllUsers_returnsList")
     void getAllUsers_returnsList() {
         when(userRepository.findAllByIsDeletedFalse()).thenReturn(List.of(user));
-        when(userDepartmentRepository.findDepartmentsByUserId(userId)).thenReturn(List.of());
+        when(userDepartmentRepository.findActiveMappingsWithDepartmentByUserIdIn(List.of(userId))).thenReturn(List.of());
 
         List<AdminUserResponse> result = adminUserService.getAllUsers();
 

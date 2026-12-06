@@ -37,8 +37,31 @@ public class AdminUserServiceImpl implements AdminUserService {
     @Override
     @Transactional(readOnly = true)
     public List<AdminUserResponse> getAllUsers() {
-        return userRepository.findAllByIsDeletedFalse().stream()
-                .map(this::mapToResponse)
+        List<User> users = userRepository.findAllByIsDeletedFalse();
+        if (users == null || users.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<UUID> userIds = users.stream()
+                .map(User::getUserId)
+                .filter(Objects::nonNull)
+                .toList();
+
+        Map<UUID, List<Department>> deptsByUserId = new HashMap<>();
+        if (!userIds.isEmpty()) {
+            List<UserDepartment> mappings = userDepartmentRepository.findActiveMappingsWithDepartmentByUserIdIn(userIds);
+            if (mappings != null) {
+                for (UserDepartment ud : mappings) {
+                    if (ud != null && ud.getUser() != null && ud.getUser().getUserId() != null
+                            && ud.getDepartment() != null && !ud.getDepartment().isDeleted()) {
+                        deptsByUserId.computeIfAbsent(ud.getUser().getUserId(), k -> new ArrayList<>())
+                                .add(ud.getDepartment());
+                    }
+                }
+            }
+        }
+
+        return users.stream()
+                .map(u -> mapToResponse(u, deptsByUserId.get(u.getUserId())))
                 .collect(Collectors.toList());
     }
 
@@ -253,6 +276,11 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     private AdminUserResponse mapToResponse(User user) {
         List<Department> userDepts = userDepartmentRepository.findDepartmentsByUserId(user.getUserId());
+        return mapToResponse(user, userDepts);
+    }
+
+    private AdminUserResponse mapToResponse(User user, List<Department> preloadedDepts) {
+        List<Department> userDepts = preloadedDepts;
         if ((userDepts == null || userDepts.isEmpty()) && user.getUserDepartments() != null) {
             try {
                 userDepts = user.getUserDepartments().stream()

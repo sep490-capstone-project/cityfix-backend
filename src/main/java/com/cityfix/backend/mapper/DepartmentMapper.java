@@ -24,6 +24,22 @@ public interface DepartmentMapper {
     @Mapping(target = "managerName", ignore = true)
     DepartmentResponse toResponse(Department department);
 
+    default DepartmentResponse toResponseWithOfficerCount(Department department, int officerCount) {
+        if (department == null) {
+            return null;
+        }
+        return new DepartmentResponse(
+                department.getDepartmentId(),
+                department.getName(),
+                department.getContactEmail(),
+                department.getPhoneNumber(),
+                officerCount,
+                !department.isDeleted(),
+                null,
+                null
+        );
+    }
+
     default int countActiveOfficers(Department department) {
         if (department == null || department.getUserDepartments() == null) {
             return 0;
