@@ -64,25 +64,86 @@ public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
         """)
     Page<TicketStep> findByAssigneeDepartmentDepartmentIdAndStatusIn(@Param("departmentId") UUID departmentId, @Param("statuses") List<AssignmentStatus> statuses, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
-    @Query("""
-        SELECT DISTINCT ts.ticket FROM TicketStep ts
-        WHERE ts.status IN :statuses
-          AND EXISTS (
-              SELECT 1 FROM UserDepartment ud
-              WHERE ud.user = ts.assignee
-                AND ud.department.departmentId = :departmentId
-                AND ud.department.isDeleted = false
-          )
+    @Query(value = """
+        SELECT t FROM Ticket t
+        LEFT JOIN FETCH t.user u
+        LEFT JOIN FETCH u.userProfile
+        LEFT JOIN FETCH t.ticketLocation
+        LEFT JOIN FETCH t.ticketAssessment
+        WHERE EXISTS (
+            SELECT 1 FROM TicketStep ts
+            WHERE ts.ticket = t
+              AND ts.status IN :statuses
+              AND EXISTS (
+                  SELECT 1 FROM UserDepartment ud
+                  WHERE ud.user = ts.assignee
+                    AND ud.department.departmentId = :departmentId
+                    AND ud.department.isDeleted = false
+              )
+        )
+        """,
+        countQuery = """
+        SELECT COUNT(t) FROM Ticket t
+        WHERE EXISTS (
+            SELECT 1 FROM TicketStep ts
+            WHERE ts.ticket = t
+              AND ts.status IN :statuses
+              AND EXISTS (
+                  SELECT 1 FROM UserDepartment ud
+                  WHERE ud.user = ts.assignee
+                    AND ud.department.departmentId = :departmentId
+                    AND ud.department.isDeleted = false
+              )
+        )
         """)
     Page<Ticket> findDistinctTicketsByDepartmentAndStatusIn(@Param("departmentId") UUID departmentId, @Param("statuses") List<AssignmentStatus> statuses, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
-    @Query("SELECT DISTINCT ts.ticket FROM TicketStep ts WHERE ts.assignee.userId = :staffId AND ts.status IN :statuses")
+    @Query(value = """
+        SELECT t FROM Ticket t
+        LEFT JOIN FETCH t.user u
+        LEFT JOIN FETCH u.userProfile
+        LEFT JOIN FETCH t.ticketLocation
+        LEFT JOIN FETCH t.ticketAssessment
+        WHERE EXISTS (
+            SELECT 1 FROM TicketStep ts
+            WHERE ts.ticket = t
+              AND ts.assignee.userId = :staffId
+              AND ts.status IN :statuses
+        )
+        """,
+        countQuery = """
+        SELECT COUNT(t) FROM Ticket t
+        WHERE EXISTS (
+            SELECT 1 FROM TicketStep ts
+            WHERE ts.ticket = t
+              AND ts.assignee.userId = :staffId
+              AND ts.status IN :statuses
+        )
+        """)
     Page<Ticket> findDistinctTicketsByAssigneeUserIdAndStatusIn(@Param("staffId") UUID staffId, @Param("statuses") List<AssignmentStatus> statuses, Pageable pageable);
 
-    @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
-    @Query("SELECT DISTINCT ts.ticket FROM TicketStep ts WHERE ts.assignee.userId = :staffId AND ts.isDeleted = false")
+    @Query(value = """
+        SELECT t FROM Ticket t
+        LEFT JOIN FETCH t.user u
+        LEFT JOIN FETCH u.userProfile
+        LEFT JOIN FETCH t.ticketLocation
+        LEFT JOIN FETCH t.ticketAssessment
+        WHERE EXISTS (
+            SELECT 1 FROM TicketStep ts
+            WHERE ts.ticket = t
+              AND ts.assignee.userId = :staffId
+              AND ts.isDeleted = false
+        )
+        """,
+        countQuery = """
+        SELECT COUNT(t) FROM Ticket t
+        WHERE EXISTS (
+            SELECT 1 FROM TicketStep ts
+            WHERE ts.ticket = t
+              AND ts.assignee.userId = :staffId
+              AND ts.isDeleted = false
+        )
+        """)
     Page<Ticket> findDistinctTicketsByAssigneeUserId(@Param("staffId") UUID staffId, Pageable pageable);
 
     @Query("SELECT ts FROM TicketStep ts " +
