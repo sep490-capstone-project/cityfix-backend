@@ -6,6 +6,7 @@ import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.entity.UserDepartment;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
+import org.mapstruct.Named;
 import org.mapstruct.ReportingPolicy;
 
 import java.util.Locale;
@@ -15,12 +16,13 @@ import java.util.UUID;
 public interface UserMapper {
 
     @Mapping(target = "userId", ignore = true)
-    @Mapping(target = "email", expression = "java(normalizeEmail(request.getEmail()))")
+    @Mapping(target = "email", source = "email", qualifiedByName = "normalizeEmail")
     @Mapping(target = "role", ignore = true)
     @Mapping(target = "passwordHash", ignore = true)
     @Mapping(target = "status", ignore = true)
     User toUser(UserRegisterRequest request);
 
+    @Named("normalizeEmail")
     default String normalizeEmail(String email) {
         return email == null ? null : email.trim().toLowerCase(Locale.ROOT);
     }
