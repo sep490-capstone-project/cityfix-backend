@@ -13,6 +13,7 @@ import com.cityfix.backend.repository.DepartmentRepository;
 import com.cityfix.backend.repository.RoleRepository;
 import com.cityfix.backend.repository.UserDepartmentRepository;
 import com.cityfix.backend.repository.UserRepository;
+import com.cityfix.backend.service.TokenService;
 import com.cityfix.backend.service.impl.AdminUserServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -23,6 +24,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -49,6 +51,9 @@ class AdminUserServiceImplTest {
     
     @Mock
     private PasswordEncoder passwordEncoder;
+
+    @Mock
+    private TokenService tokenService;
 
     @InjectMocks
     private AdminUserServiceImpl adminUserService;
@@ -135,7 +140,7 @@ class AdminUserServiceImplTest {
     void createUser_validRequest_returnsResponse() {
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));
         when(userRepository.findByEmailAndIsDeletedFalse(userRequest.getEmail())).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumberAndIsDeletedFalse(userRequest.getPhoneNumber())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber(userRequest.getPhoneNumber())).thenReturn(Optional.empty());
         when(passwordEncoder.encode(userRequest.getPassword())).thenReturn("hashedpassword");
         when(userRepository.save(any(User.class))).thenReturn(user);
         when(userDepartmentRepository.findDepartmentsByUserId(any())).thenReturn(List.of());
@@ -175,7 +180,7 @@ class AdminUserServiceImplTest {
 
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(staffRole));
         when(userRepository.findByEmailAndIsDeletedFalse("staff@example.com")).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumberAndIsDeletedFalse("0901234568")).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber("0901234568")).thenReturn(Optional.empty());
         when(passwordEncoder.encode("Password@123")).thenReturn("hashedpassword");
         when(userRepository.save(any(User.class))).thenReturn(staffUser);
         when(departmentRepository.findAllById(any())).thenReturn(List.of(d1, d2));
@@ -218,7 +223,7 @@ class AdminUserServiceImplTest {
     void createUser_duplicatePhone_throwsPhoneAlreadyExists() {
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));
         when(userRepository.findByEmailAndIsDeletedFalse(userRequest.getEmail())).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumberAndIsDeletedFalse(userRequest.getPhoneNumber())).thenReturn(Optional.of(user));
+        when(userRepository.findByPhoneNumber(userRequest.getPhoneNumber())).thenReturn(Optional.of(user));
 
         assertThatThrownBy(() -> adminUserService.createUser(userRequest))
                 .isInstanceOf(AppException.class)
@@ -250,7 +255,7 @@ class AdminUserServiceImplTest {
 
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(staffRole));
         when(userRepository.findByEmailAndIsDeletedFalse(userRequest.getEmail())).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumberAndIsDeletedFalse(userRequest.getPhoneNumber())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber(userRequest.getPhoneNumber())).thenReturn(Optional.empty());
         when(departmentRepository.findAllById(any())).thenReturn(List.of());
 
         assertThatThrownBy(() -> adminUserService.createUser(userRequest))
@@ -267,19 +272,19 @@ class AdminUserServiceImplTest {
         when(userRepository.findByUserIdAndIsDeletedFalse(userId)).thenReturn(Optional.of(user));
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));
         when(userRepository.findByEmailAndIsDeletedFalse(userRequest.getEmail())).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumberAndIsDeletedFalse(userRequest.getPhoneNumber())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber(userRequest.getPhoneNumber())).thenReturn(Optional.empty());
         when(passwordEncoder.encode(userRequest.getPassword())).thenReturn("newhashedpassword");
         when(userRepository.save(any(User.class))).thenReturn(user);
-        when(userDepartmentRepository.findDepartmentsByUserId(any())).thenReturn(List.of());
 
         AdminUserResponse result = adminUserService.updateUser(userId, userRequest);
 
         assertThat(result).isNotNull();
         assertThat(result.getEmail()).isEqualTo("test@example.com");
+        verify(tokenService).revokeAllRefreshTokens(userId);
     }
 
     @Test
-    @DisplayName("updateUser_staffDepartmentSync_success")
+    @DisplayName("updateUser_staffDepartmentSync_updatesManagedCollectionWithoutCascadeConflict")
     void updateUser_staffDepartmentSync_success() {
         Role staffRole = new Role(roleId, "STAFF");
         user.setRole(staffRole);
@@ -289,6 +294,7 @@ class AdminUserServiceImplTest {
         UUID oldDeptId = UUID.randomUUID();
         Department oldDept = Department.builder().departmentId(oldDeptId).name("Phòng Cũ").build();
         UserDepartment oldUd = UserDepartment.builder().user(user).department(oldDept).build();
+        user.setUserDepartments(new ArrayList<>(List.of(oldUd)));
 
         AdminUserRequest req = AdminUserRequest.builder()
                 .roleId(roleId)
@@ -303,19 +309,139 @@ class AdminUserServiceImplTest {
         when(userRepository.findByUserIdAndIsDeletedFalse(userId)).thenReturn(Optional.of(user));
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(staffRole));
         when(userRepository.findByEmailAndIsDeletedFalse(req.getEmail())).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumberAndIsDeletedFalse(req.getPhoneNumber())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber(req.getPhoneNumber())).thenReturn(Optional.empty());
         when(passwordEncoder.encode("NewPass@1234")).thenReturn("newhashedpassword");
-        when(userRepository.save(any(User.class))).thenReturn(user);
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
         when(departmentRepository.findAllById(any())).thenReturn(List.of(dept));
-        when(userDepartmentRepository.findByUserUserId(userId)).thenReturn(List.of(oldUd));
-        when(userDepartmentRepository.findDepartmentsByUserId(userId)).thenReturn(List.of(dept));
 
         AdminUserResponse res = adminUserService.updateUser(userId, req);
 
         assertThat(res).isNotNull();
         assertThat(res.getDepartments()).hasSize(1);
-        verify(userDepartmentRepository).delete(oldUd);
-        verify(userDepartmentRepository).save(any(UserDepartment.class));
+        assertThat(res.getDepartments().get(0).getDepartmentId()).isEqualTo(deptId);
+        assertThat(user.getUserDepartments()).hasSize(1);
+        assertThat(user.getUserDepartments().get(0).getDepartment().getDepartmentId()).isEqualTo(deptId);
+        verify(userDepartmentRepository, never()).delete(any());
+        verify(userDepartmentRepository, never()).save(any());
+        verify(tokenService).revokeAllRefreshTokens(userId);
+    }
+
+    @Test
+    @DisplayName("updateUser_changeRoleToResident_clearsUserDepartmentsAndReturnsEmptyDepartments")
+    void updateUser_changeRoleToResident_clearsUserDepartmentsAndReturnsEmptyDepartments() {
+        UUID staffRoleId = UUID.randomUUID();
+        Role staffRole = new Role(staffRoleId, "STAFF");
+        user.setRole(staffRole);
+        Department dept = Department.builder().departmentId(UUID.randomUUID()).name("Phòng Giao Thông").build();
+        user.setUserDepartments(new ArrayList<>(List.of(
+                UserDepartment.builder().user(user).department(dept).build()
+        )));
+
+        AdminUserRequest req = AdminUserRequest.builder()
+                .roleId(roleId)
+                .email("test@example.com")
+                .phoneNumber("0901234567")
+                .fullName("Test User")
+                .province("Province")
+                .ward("Ward")
+                .address("Address")
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(userRepository.findByUserIdAndIsDeletedFalse(userId)).thenReturn(Optional.of(user));
+        when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));
+        when(userRepository.findByEmailAndIsDeletedFalse(req.getEmail())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber(req.getPhoneNumber())).thenReturn(Optional.empty());
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AdminUserResponse res = adminUserService.updateUser(userId, req);
+
+        assertThat(user.getUserDepartments()).isEmpty();
+        assertThat(res.getDepartments()).isEmpty();
+        assertThat(res.getDepartmentId()).isNull();
+        verify(userDepartmentRepository, never()).deleteByUserUserId(any());
+        verify(tokenService).revokeAllRefreshTokens(userId);
+    }
+
+    @Test
+    @DisplayName("updateUser_emptyDepartmentIdsWithLegacyDepartmentId_clearsDepartments")
+    void updateUser_emptyDepartmentIdsWithLegacyDepartmentId_clearsDepartments() {
+        Role staffRole = new Role(roleId, "STAFF");
+        user.setRole(staffRole);
+        UUID oldDeptId = UUID.randomUUID();
+        Department oldDept = Department.builder().departmentId(oldDeptId).name("Phòng Cũ").build();
+        user.setUserDepartments(new ArrayList<>(List.of(
+                UserDepartment.builder().user(user).department(oldDept).build()
+        )));
+
+        AdminUserRequest req = AdminUserRequest.builder()
+                .roleId(roleId)
+                .email("test@example.com")
+                .phoneNumber("0901234567")
+                .fullName("Test User")
+                .province("Province")
+                .ward("Ward")
+                .address("Address")
+                .departmentId(oldDeptId)
+                .departmentIds(List.of())
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(userRepository.findByUserIdAndIsDeletedFalse(userId)).thenReturn(Optional.of(user));
+        when(roleRepository.findById(roleId)).thenReturn(Optional.of(staffRole));
+        when(userRepository.findByEmailAndIsDeletedFalse(req.getEmail())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber(req.getPhoneNumber())).thenReturn(Optional.empty());
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AdminUserResponse res = adminUserService.updateUser(userId, req);
+
+        assertThat(user.getUserDepartments()).isEmpty();
+        assertThat(res.getDepartments()).isEmpty();
+        assertThat(res.getDepartmentId()).isNull();
+        verify(tokenService, never()).revokeAllRefreshTokens(any());
+    }
+
+    @Test
+    @DisplayName("updateUser_duplicatePhoneOfSoftDeletedUser_throwsPhoneAlreadyExists")
+    void updateUser_duplicatePhoneOfSoftDeletedUser_throwsPhoneAlreadyExists() {
+        User deletedUser = User.builder()
+                .userId(UUID.randomUUID())
+                .email("deleted@example.com")
+                .phoneNumber("0909999999")
+                .build();
+        deletedUser.setDeleted(true);
+
+        userRequest.setPhoneNumber("0909999999");
+
+        when(userRepository.findByUserIdAndIsDeletedFalse(userId)).thenReturn(Optional.of(user));
+        when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));
+        when(userRepository.findByEmailAndIsDeletedFalse(userRequest.getEmail())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber("0909999999")).thenReturn(Optional.of(deletedUser));
+
+        assertThatThrownBy(() -> adminUserService.updateUser(userId, userRequest))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(com.cityfix.backend.exception.ErrorCode.PHONE_ALREADY_EXISTS);
+
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateUser_userWithNullRole_doesNotThrowNpeAndUpdatesSuccessfully")
+    void updateUser_userWithNullRole_doesNotThrowNpeAndUpdatesSuccessfully() {
+        user.setRole(null);
+        userRequest.setPassword(null);
+
+        when(userRepository.findByUserIdAndIsDeletedFalse(userId)).thenReturn(Optional.of(user));
+        when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));
+        when(userRepository.findByEmailAndIsDeletedFalse(userRequest.getEmail())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber(userRequest.getPhoneNumber())).thenReturn(Optional.empty());
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        AdminUserResponse res = adminUserService.updateUser(userId, userRequest);
+
+        assertThat(res.getRoleName()).isEqualTo("RESIDENT");
+        verify(tokenService).revokeAllRefreshTokens(userId);
     }
 
     @Test
@@ -334,13 +460,19 @@ class AdminUserServiceImplTest {
     @Test
     @DisplayName("deleteUser_validId_setsDeletedTrue")
     void deleteUser_validId_setsDeletedTrue() {
+        Department dept = Department.builder().departmentId(UUID.randomUUID()).name("Phòng Cũ").build();
+        user.setUserDepartments(new ArrayList<>(List.of(
+                UserDepartment.builder().user(user).department(dept).build()
+        )));
         when(userRepository.findByUserIdAndIsDeletedFalse(userId)).thenReturn(Optional.of(user));
 
         adminUserService.deleteUser(userId);
 
         assertThat(user.isDeleted()).isTrue();
+        assertThat(user.getUserDepartments()).isEmpty();
         verify(userRepository, times(1)).save(user);
-        verify(userDepartmentRepository, times(1)).deleteByUserUserId(userId);
+        verify(userDepartmentRepository, never()).deleteByUserUserId(any());
+        verify(tokenService, times(1)).revokeAllRefreshTokens(userId);
     }
 
     @Test
@@ -369,7 +501,7 @@ class AdminUserServiceImplTest {
 
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(managerRole));
         when(userRepository.findByEmailAndIsDeletedFalse("manager@example.com")).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumberAndIsDeletedFalse("0901234569")).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber("0901234569")).thenReturn(Optional.empty());
         when(passwordEncoder.encode("Password@123")).thenReturn("hashedpassword");
         when(userRepository.save(any(User.class))).thenReturn(managerUser);
         when(departmentRepository.findAllById(any())).thenReturn(List.of(dept));
@@ -389,15 +521,15 @@ class AdminUserServiceImplTest {
         when(userRepository.findByUserIdAndIsDeletedFalse(userId)).thenReturn(Optional.of(user));
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));
         when(userRepository.findByEmailAndIsDeletedFalse(userRequest.getEmail())).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumberAndIsDeletedFalse(userRequest.getPhoneNumber())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber(userRequest.getPhoneNumber())).thenReturn(Optional.empty());
         when(passwordEncoder.encode(userRequest.getPassword())).thenReturn("newhashedpassword");
         when(userRepository.save(any(User.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(userDepartmentRepository.findDepartmentsByUserId(any())).thenReturn(List.of());
 
         AdminUserResponse result = adminUserService.updateUser(userId, userRequest);
 
         assertThat(result).isNotNull();
         assertThat(result.getStatus()).isEqualTo(UserStatus.BLOCKED);
+        verify(tokenService).revokeAllRefreshTokens(userId);
     }
 
     @Test
@@ -483,7 +615,7 @@ class AdminUserServiceImplTest {
 
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));
         when(userRepository.findByEmailAndIsDeletedFalse("vanc@gmail.com")).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumberAndIsDeletedFalse("0901234567")).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber("0901234567")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> adminUserService.createUser(weakPwdRequest))
                 .isInstanceOf(AppException.class)
@@ -515,7 +647,7 @@ class AdminUserServiceImplTest {
 
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(role));
         when(userRepository.findByEmailAndIsDeletedFalse("vanc@gmail.com")).thenReturn(Optional.empty());
-        when(userRepository.findByPhoneNumberAndIsDeletedFalse("0909888777")).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber("0909888777")).thenReturn(Optional.empty());
         when(passwordEncoder.encode(rawPassword)).thenAnswer(inv -> realEncoder.encode(inv.getArgument(0)));
         when(userRepository.save(any(User.class))).thenAnswer(inv -> {
             User u = inv.getArgument(0);

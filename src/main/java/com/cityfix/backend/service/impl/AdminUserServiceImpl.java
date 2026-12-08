@@ -14,6 +14,7 @@ import com.cityfix.backend.repository.RoleRepository;
 import com.cityfix.backend.repository.UserDepartmentRepository;
 import com.cityfix.backend.repository.UserRepository;
 import com.cityfix.backend.service.AdminUserService;
+import com.cityfix.backend.service.TokenService;
 import com.cityfix.backend.util.ValidationPatterns;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -33,6 +34,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final DepartmentRepository departmentRepository;
     private final UserDepartmentRepository userDepartmentRepository;
     private final PasswordEncoder passwordEncoder;
+    private final TokenService tokenService;
 
     @Override
     @Transactional(readOnly = true)
@@ -81,7 +83,7 @@ public class AdminUserServiceImpl implements AdminUserService {
             throw new AppException(ErrorCode.EMAIL_ALREADY_EXISTS);
         });
 
-        userRepository.findByPhoneNumberAndIsDeletedFalse(request.getPhoneNumber()).ifPresent(existing -> {
+        userRepository.findByPhoneNumber(request.getPhoneNumber()).ifPresent(existing -> {
             throw new AppException(ErrorCode.PHONE_ALREADY_EXISTS);
         });
 
@@ -128,7 +130,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         User user = userRepository.findByUserIdAndIsDeletedFalse(id)
                 .orElseThrow(() -> new AppException(ErrorCode.ACCOUNT_NOT_FOUND));
 
-        if ("ADMIN".equalsIgnoreCase(user.getRole().getRoleName())) {
+        if (user.getRole() != null && "ADMIN".equalsIgnoreCase(user.getRole().getRoleName())) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Cannot update an ADMIN user");
         }
 
@@ -138,7 +140,7 @@ public class AdminUserServiceImpl implements AdminUserService {
         if ("ADMIN".equalsIgnoreCase(newRole.getRoleName())) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Cannot change role to ADMIN");
         }
-        
+
         String normalizedEmail = normalizeEmail(request.getEmail());
 
         userRepository.findByEmailAndIsDeletedFalse(normalizedEmail).ifPresent(existing -> {
@@ -147,15 +149,22 @@ public class AdminUserServiceImpl implements AdminUserService {
             }
         });
 
-        userRepository.findByPhoneNumberAndIsDeletedFalse(request.getPhoneNumber()).ifPresent(existing -> {
+        userRepository.findByPhoneNumber(request.getPhoneNumber()).ifPresent(existing -> {
             if (!existing.getUserId().equals(id)) {
                 throw new AppException(ErrorCode.PHONE_ALREADY_EXISTS);
             }
         });
 
-        if (!Objects.equals(normalizeEmail(user.getEmail()), normalizedEmail)) {
-            user.setEmail(normalizedEmail);
-        } else if (user.getEmail() != null && !user.getEmail().equals(normalizedEmail)) {
+        String oldEmail = normalizeEmail(user.getEmail());
+        boolean emailChanged = !Objects.equals(oldEmail, normalizedEmail);
+        UUID oldRoleId = user.getRole() != null ? user.getRole().getRoleId() : null;
+        String oldRoleName = user.getRole() != null ? user.getRole().getRoleName() : null;
+        boolean roleChanged = !Objects.equals(oldRoleId, newRole.getRoleId())
+                || (oldRoleName != null && !oldRoleName.equalsIgnoreCase(newRole.getRoleName()));
+        boolean blockedNow = request.getStatus() == UserStatus.BLOCKED && user.getStatus() != UserStatus.BLOCKED;
+        boolean passwordChanged = request.getPassword() != null && !request.getPassword().isBlank();
+
+        if (!Objects.equals(user.getEmail(), normalizedEmail)) {
             user.setEmail(normalizedEmail);
         }
 
@@ -166,10 +175,12 @@ public class AdminUserServiceImpl implements AdminUserService {
         user.setAddress(request.getAddress());
         user.setRole(newRole);
 
-        // Xử lý đồng bộ phòng ban N-N
+        // Xử lý đồng bộ phòng ban N-N trực tiếp trên managed collection để tương thích CascadeType.ALL + orphanRemoval
         if (!isStaffOrManager(newRole)) {
             // Nếu đổi role sang RESIDENT, gỡ bỏ toàn bộ liên kết phòng ban
-            userDepartmentRepository.deleteByUserUserId(user.getUserId());
+            if (user.getUserDepartments() != null) {
+                user.getUserDepartments().clear();
+            }
         } else {
             boolean hasDeptInput = request.getDepartmentIds() != null || request.getDepartmentId() != null;
             if (hasDeptInput) {
@@ -177,12 +188,12 @@ public class AdminUserServiceImpl implements AdminUserService {
                 syncUserDepartments(user, departments);
             }
         }
-        
+
         if (request.getStatus() != null) {
             user.setStatus(request.getStatus());
         }
 
-        if (request.getPassword() != null && !request.getPassword().isBlank()) {
+        if (passwordChanged) {
             if (!request.getPassword().matches(ValidationPatterns.PASSWORD_REGEX)) {
                 throw new AppException(ErrorCode.VALIDATION_ERROR, ValidationPatterns.PASSWORD_MESSAGE);
             }
@@ -190,7 +201,12 @@ public class AdminUserServiceImpl implements AdminUserService {
         }
 
         User updatedUser = userRepository.save(user);
-        return mapToResponse(updatedUser);
+
+        if ((emailChanged || passwordChanged || roleChanged || blockedNow) && tokenService != null) {
+            tokenService.revokeAllRefreshTokens(user.getUserId());
+        }
+
+        return mapToResponse(updatedUser, extractActiveDepartments(updatedUser), false);
     }
 
     @Override
@@ -199,16 +215,22 @@ public class AdminUserServiceImpl implements AdminUserService {
         User user = userRepository.findByUserIdAndIsDeletedFalse(id)
                 .orElseThrow(() -> new AppException(ErrorCode.ACCOUNT_NOT_FOUND));
 
-        if ("ADMIN".equalsIgnoreCase(user.getRole().getRoleName())) {
+        if (user.getRole() != null && "ADMIN".equalsIgnoreCase(user.getRole().getRoleName())) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Cannot delete an ADMIN user");
         }
 
-        // Xóa liên kết user_department khi user bị xóa
-        userDepartmentRepository.deleteByUserUserId(id);
+        // Xóa liên kết user_department thông qua managed collection (orphanRemoval = true)
+        if (user.getUserDepartments() != null) {
+            user.getUserDepartments().clear();
+        }
 
         user.setDeleted(true);
         user.setDeletedAt(LocalDateTime.now());
         userRepository.save(user);
+
+        if (tokenService != null) {
+            tokenService.revokeAllRefreshTokens(id);
+        }
     }
 
     private String normalizeEmail(String rawEmail) {
@@ -217,7 +239,7 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     private List<Department> resolveDepartments(UUID singleDeptId, List<UUID> multiDeptIds) {
         Set<UUID> targetIds = new LinkedHashSet<>();
-        if (multiDeptIds != null && !multiDeptIds.isEmpty()) {
+        if (multiDeptIds != null) {
             targetIds.addAll(multiDeptIds);
         } else if (singleDeptId != null) {
             targetIds.add(singleDeptId);
@@ -244,39 +266,51 @@ public class AdminUserServiceImpl implements AdminUserService {
     }
 
     private void syncUserDepartments(User user, List<Department> targetDepartments) {
+        if (user.getUserDepartments() == null) {
+            user.setUserDepartments(new ArrayList<>());
+        }
+
         Set<UUID> targetIds = targetDepartments.stream()
                 .map(Department::getDepartmentId)
                 .collect(Collectors.toSet());
 
-        List<UserDepartment> currentMappings = userDepartmentRepository.findByUserUserId(user.getUserId());
-        
-        // Xóa các liên kết không còn được chọn
-        for (UserDepartment ud : currentMappings) {
-            if (ud.getDepartment() != null && !targetIds.contains(ud.getDepartment().getDepartmentId())) {
-                userDepartmentRepository.delete(ud);
-            }
-        }
+        // Xóa các liên kết không còn được chọn (orphanRemoval sẽ tự DELETE trong DB)
+        user.getUserDepartments().removeIf(ud ->
+                ud == null
+                        || ud.getDepartment() == null
+                        || !targetIds.contains(ud.getDepartment().getDepartmentId())
+        );
 
-        Set<UUID> existingIds = currentMappings.stream()
-                .filter(ud -> ud.getDepartment() != null)
+        Set<UUID> existingIds = user.getUserDepartments().stream()
+                .filter(ud -> ud != null && ud.getDepartment() != null)
                 .map(ud -> ud.getDepartment().getDepartmentId())
                 .collect(Collectors.toSet());
 
-        // Thêm các liên kết mới
+        // Thêm các liên kết mới (CascadeType.ALL sẽ tự INSERT trong DB)
         for (Department dept : targetDepartments) {
             if (!existingIds.contains(dept.getDepartmentId())) {
                 UserDepartment ud = UserDepartment.builder()
                         .user(user)
                         .department(dept)
                         .build();
-                userDepartmentRepository.save(ud);
+                user.getUserDepartments().add(ud);
             }
         }
     }
 
+    private List<Department> extractActiveDepartments(User user) {
+        if (user == null || user.getUserDepartments() == null) {
+            return Collections.emptyList();
+        }
+        return user.getUserDepartments().stream()
+                .filter(ud -> ud != null && ud.getDepartment() != null && !ud.getDepartment().isDeleted())
+                .map(UserDepartment::getDepartment)
+                .collect(Collectors.toList());
+    }
+
     private AdminUserResponse mapToResponse(User user) {
         List<Department> userDepts = userDepartmentRepository.findDepartmentsByUserId(user.getUserId());
-        return mapToResponse(user, userDepts, true);
+        return mapToResponse(user, userDepts, false);
     }
 
     private AdminUserResponse mapToResponse(User user, List<Department> preloadedDepts, boolean allowLazyFallback) {
