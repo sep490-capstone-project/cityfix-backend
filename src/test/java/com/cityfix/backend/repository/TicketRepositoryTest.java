@@ -265,9 +265,11 @@ class TicketRepositoryTest {
         assertThat(query.value())
                 .contains("TicketStatus.CANCELLED")
                 .contains("IN ('khác', 'sự cố khác', 'khac', 'other')")
-                .contains("NOT EXISTS (")
+                .contains("OR NOT EXISTS (")
                 .contains("FROM RoutingRule rr, TicketSubCategory tsc2");
-        assertThat(query.countQuery()).contains("SELECT COUNT(t) FROM Ticket t");
+        assertThat(query.countQuery())
+                .contains("SELECT COUNT(t) FROM Ticket t")
+                .contains("OR NOT EXISTS (");
 
         org.springframework.data.jpa.repository.EntityGraph eg =
                 method.getAnnotation(org.springframework.data.jpa.repository.EntityGraph.class);

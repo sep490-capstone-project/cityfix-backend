@@ -540,47 +540,51 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         LEFT JOIN t.ticketLocation tl
         WHERE t.status <> com.cityfix.backend.model.enums.TicketStatus.CANCELLED
           AND (:status IS NULL OR t.status = :status)
-          AND EXISTS (
-              SELECT 1 FROM TicketSubCategory tscOther
-              WHERE tscOther.ticket = t
-                AND LOWER(TRIM(tscOther.subCategory.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
-                AND LOWER(TRIM(tscOther.subCategory.category.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM TicketSubCategory tscSpecific
-              WHERE tscSpecific.ticket = t
-                AND (
-                    LOWER(TRIM(tscSpecific.subCategory.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
-                    OR LOWER(TRIM(tscSpecific.subCategory.category.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
-                )
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM RoutingRule rr, TicketSubCategory tsc2
-              WHERE tsc2.ticket = t
-                AND rr.category = tsc2.subCategory.category
-                AND rr.isDeleted = false
-                AND (
-                    rr.province IS NULL OR TRIM(rr.province) = ''
-                    OR (
-                        tl.address IS NOT NULL
-                        AND LOWER(tl.address) LIKE CONCAT(
-                            '%',
-                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
-                            '%'
+          AND (
+              (
+                  EXISTS (
+                      SELECT 1 FROM TicketSubCategory tscOther
+                      WHERE tscOther.ticket = t
+                        AND LOWER(TRIM(tscOther.subCategory.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
+                        AND LOWER(TRIM(tscOther.subCategory.category.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM TicketSubCategory tscSpecific
+                      WHERE tscSpecific.ticket = t
+                        AND (
+                            LOWER(TRIM(tscSpecific.subCategory.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
+                            OR LOWER(TRIM(tscSpecific.subCategory.category.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
+                        )
+                  )
+              )
+              OR NOT EXISTS (
+                  SELECT 1 FROM RoutingRule rr, TicketSubCategory tsc2
+                  WHERE tsc2.ticket = t
+                    AND rr.category = tsc2.subCategory.category
+                    AND rr.isDeleted = false
+                    AND (
+                        rr.province IS NULL OR TRIM(rr.province) = ''
+                        OR (
+                            tl.address IS NOT NULL
+                            AND LOWER(tl.address) LIKE CONCAT(
+                                '%',
+                                TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
+                                '%'
+                            )
                         )
                     )
-                )
-                AND (
-                    rr.ward IS NULL OR TRIM(rr.ward) = ''
-                    OR (
-                        tl.address IS NOT NULL
-                        AND LOWER(tl.address) LIKE CONCAT(
-                            '%',
-                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'đặc khu ', ''), 'xã ', ''), 'p.', ''), 'x.', ''), 'tt.', '')),
-                            '%'
+                    AND (
+                        rr.ward IS NULL OR TRIM(rr.ward) = ''
+                        OR (
+                            tl.address IS NOT NULL
+                            AND LOWER(tl.address) LIKE CONCAT(
+                                '%',
+                                TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'đặc khu ', ''), 'xã ', ''), 'p.', ''), 'x.', ''), 'tt.', '')),
+                                '%'
+                            )
                         )
                     )
-                )
+              )
           )
         """,
         countQuery = """
@@ -588,47 +592,51 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         LEFT JOIN t.ticketLocation tl
         WHERE t.status <> com.cityfix.backend.model.enums.TicketStatus.CANCELLED
           AND (:status IS NULL OR t.status = :status)
-          AND EXISTS (
-              SELECT 1 FROM TicketSubCategory tscOther
-              WHERE tscOther.ticket = t
-                AND LOWER(TRIM(tscOther.subCategory.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
-                AND LOWER(TRIM(tscOther.subCategory.category.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM TicketSubCategory tscSpecific
-              WHERE tscSpecific.ticket = t
-                AND (
-                    LOWER(TRIM(tscSpecific.subCategory.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
-                    OR LOWER(TRIM(tscSpecific.subCategory.category.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
-                )
-          )
-          AND NOT EXISTS (
-              SELECT 1 FROM RoutingRule rr, TicketSubCategory tsc2
-              WHERE tsc2.ticket = t
-                AND rr.category = tsc2.subCategory.category
-                AND rr.isDeleted = false
-                AND (
-                    rr.province IS NULL OR TRIM(rr.province) = ''
-                    OR (
-                        tl.address IS NOT NULL
-                        AND LOWER(tl.address) LIKE CONCAT(
-                            '%',
-                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
-                            '%'
+          AND (
+              (
+                  EXISTS (
+                      SELECT 1 FROM TicketSubCategory tscOther
+                      WHERE tscOther.ticket = t
+                        AND LOWER(TRIM(tscOther.subCategory.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
+                        AND LOWER(TRIM(tscOther.subCategory.category.name)) IN ('khác', 'sự cố khác', 'khac', 'other')
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM TicketSubCategory tscSpecific
+                      WHERE tscSpecific.ticket = t
+                        AND (
+                            LOWER(TRIM(tscSpecific.subCategory.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
+                            OR LOWER(TRIM(tscSpecific.subCategory.category.name)) NOT IN ('khác', 'sự cố khác', 'khac', 'other')
+                        )
+                  )
+              )
+              OR NOT EXISTS (
+                  SELECT 1 FROM RoutingRule rr, TicketSubCategory tsc2
+                  WHERE tsc2.ticket = t
+                    AND rr.category = tsc2.subCategory.category
+                    AND rr.isDeleted = false
+                    AND (
+                        rr.province IS NULL OR TRIM(rr.province) = ''
+                        OR (
+                            tl.address IS NOT NULL
+                            AND LOWER(tl.address) LIKE CONCAT(
+                                '%',
+                                TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
+                                '%'
+                            )
                         )
                     )
-                )
-                AND (
-                    rr.ward IS NULL OR TRIM(rr.ward) = ''
-                    OR (
-                        tl.address IS NOT NULL
-                        AND LOWER(tl.address) LIKE CONCAT(
-                            '%',
-                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'đặc khu ', ''), 'xã ', ''), 'p.', ''), 'x.', ''), 'tt.', '')),
-                            '%'
+                    AND (
+                        rr.ward IS NULL OR TRIM(rr.ward) = ''
+                        OR (
+                            tl.address IS NOT NULL
+                            AND LOWER(tl.address) LIKE CONCAT(
+                                '%',
+                                TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'đặc khu ', ''), 'xã ', ''), 'p.', ''), 'x.', ''), 'tt.', '')),
+                                '%'
+                            )
                         )
                     )
-                )
+              )
           )
         """)
     Page<Ticket> findOtherTicketsWithoutRoutingRule(
