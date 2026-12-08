@@ -85,8 +85,8 @@ public class AdminTicketController {
 
     @GetMapping("/other")
     @Operation(
-            summary = "Lấy danh sách hồ sơ sự cố thuộc phân loại 'Khác' chưa có quy tắc định tuyến",
-            description = "Dành cho System Admin xem các vé thuộc phân loại Category 'Khác' và SubCategory 'Khác', đồng thời không có RoutingRule phù hợp trong địa bàn của vé (loại trừ trạng thái CANCELLED)."
+            summary = "Lấy danh sách hồ sơ sự cố thuộc phân loại 'Khác' hoặc chưa có quy tắc định tuyến",
+            description = "Dành cho System Admin xem các vé thuộc phân loại Category 'Khác' và SubCategory 'Khác', hoặc không có RoutingRule phù hợp trong địa bàn của vé (loại trừ trạng thái CANCELLED)."
     )
     public ResponseEntity<BaseResponse<Page<TicketResponse>>> getOtherTickets(
             @RequestParam(value = "status", required = false) TicketStatus status,
