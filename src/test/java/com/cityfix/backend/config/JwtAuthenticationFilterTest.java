@@ -169,5 +169,27 @@ class JwtAuthenticationFilterTest {
                 .containsExactly("ROLE_RESIDENT");
         verify(filterChain, times(1)).doFilter(request, response);
     }
+
+    @Test
+    @DisplayName("doFilterInternal_roleChangedInDatabase_returns401Unauthenticated")
+    void doFilterInternal_roleChangedInDatabase_returns401Unauthenticated() throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/v1/manager/tickets/initiated");
+        request.setServletPath("/api/v1/manager/tickets/initiated");
+        request.addHeader("Authorization", "Bearer stale-role-token");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        when(tokenService.isTokenExpired("stale-role-token")).thenReturn(false);
+        when(tokenService.extractTokenType("stale-role-token")).thenReturn(TokenServiceImpl.TOKEN_TYPE_ACCESS);
+        when(tokenService.isTokenBlacklisted("stale-role-token")).thenReturn(false);
+        when(tokenService.extractUser("stale-role-token")).thenReturn(activeUser);
+        when(tokenService.extractRole("stale-role-token")).thenReturn("MANAGER");
+
+        filter.doFilter(request, response, filterChain);
+
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(response.getContentAsString()).contains("\"errorCode\":\"UNAUTHENTICATED\"");
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+        verify(filterChain, never()).doFilter(any(), any());
+    }
 }
 

@@ -112,11 +112,18 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 return;
             }
 
+            String currentDbRole = user.getRole() != null ? user.getRole().getRoleName() : null;
+            if (currentDbRole == null || currentDbRole.isBlank() || !currentDbRole.equalsIgnoreCase(role)) {
+                SecurityContextHolder.clearContext();
+                writeUnauthorizedResponse(response, ErrorCode.UNAUTHENTICATED.name(), "Quyền tài khoản đã thay đổi, vui lòng đăng nhập lại.");
+                return;
+            }
+
             UsernamePasswordAuthenticationToken authentication =
                     new UsernamePasswordAuthenticationToken(
                             user,
                             null,
-                            List.of(new SimpleGrantedAuthority("ROLE_" + role))
+                            List.of(new SimpleGrantedAuthority("ROLE_" + currentDbRole))
                     );
 
             SecurityContextHolder.getContext().setAuthentication(authentication);
