@@ -7,6 +7,7 @@ import com.cityfix.backend.model.dto.request.SubCategoryRequest;
 import com.cityfix.backend.model.dto.response.SubCategoryResponse;
 import com.cityfix.backend.model.entity.Category;
 import com.cityfix.backend.model.entity.SubCategory;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.Priority;
 import com.cityfix.backend.repository.CategoryRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
@@ -249,5 +250,22 @@ class SubCategoryServiceTest {
 
         AppException ex = assertThrows(AppException.class, () -> subCategoryService.getSubCategory(unknownId));
         assertEquals(ErrorCode.SUBCATEGORY_NOT_FOUND, ex.getErrorCode());
+    }
+
+    @Test
+    void createSubCategory_DefaultLevel_AppliesRequestedOrDefaultsToWard() {
+        request.setDefaultLevel(ManagementLevel.CITY);
+        when(categoryRepository.findByCategoryIdAndIsDeletedFalse(request.getCategoryId())).thenReturn(Optional.of(category));
+        when(subCategoryMapper.toEntity(request)).thenReturn(subCategory);
+        when(subCategoryRepository.save(any(SubCategory.class))).thenReturn(subCategory);
+        when(subCategoryMapper.toResponse(subCategory)).thenReturn(response);
+
+        subCategoryService.createSubCategory(request);
+
+        assertEquals(ManagementLevel.CITY, subCategory.getDefaultLevel());
+
+        request.setDefaultLevel(null);
+        subCategoryService.createSubCategory(request);
+        assertEquals(ManagementLevel.WARD, subCategory.getDefaultLevel());
     }
 }

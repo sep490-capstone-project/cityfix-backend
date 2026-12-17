@@ -169,4 +169,6 @@ public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
             @Param("activeStatuses") Collection<AssignmentStatus> activeStatuses,
             @Param("excludedTicketStatuses") Collection<TicketStatus> excludedTicketStatuses
     );
+
+    boolean existsByAssignee_UserIdAndStatusInAndIsDeletedFalse(UUID assigneeId, Collection<AssignmentStatus> statuses);
 }

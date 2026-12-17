@@ -35,6 +35,10 @@ public interface UserMapper {
 
     @Mapping(source = "role.roleName", target = "roleName")
     @Mapping(target = "departmentId", expression = "java(resolvePrimaryDepartmentId(user))")
+    @Mapping(target = "isAvailable", expression = "java(user.getIsAvailable())")
+    @Mapping(target = "completedTasksCount", expression = "java(user.getCompletedTasksCount())")
+    @Mapping(target = "lastLoginLatitude", expression = "java(user.getLastLoginLocation() != null ? user.getLastLoginLocation().getY() : null)")
+    @Mapping(target = "lastLoginLongitude", expression = "java(user.getLastLoginLocation() != null ? user.getLastLoginLocation().getX() : null)")
     com.cityfix.backend.model.dto.response.UserProfileResponse toUserProfileResponse(User user);
 
     default UUID resolvePrimaryDepartmentId(User user) {

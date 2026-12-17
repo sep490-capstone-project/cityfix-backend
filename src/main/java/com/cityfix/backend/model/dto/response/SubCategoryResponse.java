@@ -1,5 +1,6 @@
 package com.cityfix.backend.model.dto.response;
 
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.Priority;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -19,5 +20,6 @@ public class SubCategoryResponse {
     private String description;
     private Integer sla;
     private Priority priority;
+    private ManagementLevel defaultLevel;
     private boolean isActive;
 }

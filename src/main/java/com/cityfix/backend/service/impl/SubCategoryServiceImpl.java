@@ -8,6 +8,7 @@ import com.cityfix.backend.model.dto.response.SubCategoryResponse;
 import com.cityfix.backend.model.entity.Category;
 import com.cityfix.backend.model.entity.Step;
 import com.cityfix.backend.model.entity.SubCategory;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.repository.CategoryRepository;
 import com.cityfix.backend.repository.StepRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
@@ -39,6 +40,7 @@ public class SubCategoryServiceImpl implements SubCategoryService {
         SubCategory subCategory = subCategoryMapper.toEntity(request);
         subCategory.setCategory(category);
         subCategory.setSla(0);
+        subCategory.setDefaultLevel(request.getDefaultLevel() != null ? request.getDefaultLevel() : ManagementLevel.WARD);
         
         return subCategoryMapper.toResponse(subCategoryRepository.save(subCategory));
     }
@@ -56,6 +58,11 @@ public class SubCategoryServiceImpl implements SubCategoryService {
         subCategory.setName(request.getName());
         subCategory.setDescription(request.getDescription());
         subCategory.setPriority(request.getPriority());
+        if (request.getDefaultLevel() != null) {
+            subCategory.setDefaultLevel(request.getDefaultLevel());
+        } else if (subCategory.getDefaultLevel() == null) {
+            subCategory.setDefaultLevel(ManagementLevel.WARD);
+        }
         subCategory.setActive(request.getIsActive());
 
         List<Step> steps = stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(id);

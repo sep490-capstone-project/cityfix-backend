@@ -1,5 +1,6 @@
 package com.cityfix.backend.model.dto.response;
 
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.UserStatus;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -25,6 +26,9 @@ public class AdminUserResponse {
     private UUID roleId;
     private UUID departmentId;
     private List<DepartmentSummaryResponse> departments;
+    private Boolean isAvailable;
+    private Integer completedTasksCount;
+    private List<SpecialtyResponse> specialties;
     private UserStatus status;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -36,5 +40,6 @@ public class AdminUserResponse {
     public static class DepartmentSummaryResponse {
         private UUID departmentId;
         private String departmentName;
+        private ManagementLevel managementLevel;
     }
 }

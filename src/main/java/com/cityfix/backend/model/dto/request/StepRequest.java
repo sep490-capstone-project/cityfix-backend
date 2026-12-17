@@ -24,4 +24,6 @@ public class StepRequest {
     @NotNull(message = "Thời lượng xử lý không được để trống")
     @Min(value = 1, message = "Thời lượng xử lý phải ít nhất 1 giờ")
     private Integer duration;
+
+    private UUID requiredSpecialtyId;
 }

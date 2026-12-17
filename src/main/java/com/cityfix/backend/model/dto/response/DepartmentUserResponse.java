@@ -7,6 +7,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 @Data
@@ -21,4 +22,7 @@ public class DepartmentUserResponse {
     private String roleName;
     private UserStatus status;
     private LocalDateTime joinedAt;
+    private Boolean isAvailable;
+    private Integer completedTasksCount;
+    private List<SpecialtyResponse> specialties;
 }

@@ -44,6 +44,8 @@ class TicketWorkflowEngineTest {
     private TicketHistoryMapper ticketHistoryMapper;
     @Mock
     private NotificationService notificationService;
+    @Mock
+    private StaffAvailabilitySyncService staffAvailabilitySyncService;
 
     @InjectMocks
     private TicketWorkflowEngineImpl workflowEngine;
@@ -610,5 +612,30 @@ class TicketWorkflowEngineTest {
         workflowEngine.handleStepReopen(mockStep1.getId(), manager, "Bằng chứng chưa đạt");
 
         verify(notificationService).notifyStepReopenedForStaff(eq(mockStep1), eq(manager), eq("Bằng chứng chưa đạt"));
+        verify(staffAvailabilitySyncService).markBusy(eq(staff1.getUserId()));
+    }
+
+    @Test
+    @DisplayName("handleStepCompletion_syncsStaffAvailabilityForCompletedAndActivatedSteps")
+    void handleStepCompletion_syncsStaffAvailabilityForCompletedAndActivatedSteps() {
+        User staff1 = User.builder().userId(UUID.randomUUID()).fullName("Staff 1").build();
+        User staff2 = User.builder().userId(UUID.randomUUID()).fullName("Staff 2").build();
+        mockStep1.setAssignee(staff1);
+        mockStep2.setAssignee(staff2);
+
+        when(ticketStepRepository.findById(mockStep1.getId())).thenReturn(Optional.of(mockStep1));
+        when(ticketRepository.lockTicketRowById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket.getTicketId()));
+        when(ticketRepository.findById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket));
+        when(ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(mockTicket.getTicketId()))
+                .thenReturn(List.of(mockStep1, mockStep2));
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new TicketHistory());
+
+        workflowEngine.handleStepCompletion(mockStep1.getId());
+
+        verify(staffAvailabilitySyncService).refreshAvailabilityOnStepFreed(eq(staff1.getUserId()));
+        verify(staffAvailabilitySyncService).markBusy(eq(staff2.getUserId()));
     }
 }

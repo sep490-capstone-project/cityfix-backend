@@ -59,5 +59,7 @@ public class AdminUserRequest {
 
     private UUID departmentId; // Optional (legacy / primary department)
     private List<@NotNull(message = "Mã phòng ban không được null") UUID> departmentIds; // Optional (N-N departments)
+    private List<@NotNull(message = "Mã chuyên môn không được null") UUID> specialtyIds; // Optional (N-N specialties for STAFF)
+    private Boolean isAvailable; // Optional (STAFF dispatch availability)
     private UserStatus status; // Optional
 }

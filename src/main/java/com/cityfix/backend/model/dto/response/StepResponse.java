@@ -12,4 +12,6 @@ public class StepResponse {
     private String stepName;
     private String description;
     private Integer duration;
+    private UUID requiredSpecialtyId;
+    private String requiredSpecialtyName;
 }
