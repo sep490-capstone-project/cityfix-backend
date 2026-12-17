@@ -1,5 +1,6 @@
 package com.cityfix.backend.model.dto.request;
 
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.util.ValidationPatterns;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -23,9 +24,14 @@ public record UpdateDepartmentRequest(
     String phoneNumber,
 
     Boolean isActive,
-    UUID managerId
+    UUID managerId,
+    ManagementLevel managementLevel
 ) {
     public UpdateDepartmentRequest(String name, String contactEmail, String phoneNumber, Boolean isActive) {
-        this(name, contactEmail, phoneNumber, isActive, null);
+        this(name, contactEmail, phoneNumber, isActive, null, null);
+    }
+
+    public UpdateDepartmentRequest(String name, String contactEmail, String phoneNumber, Boolean isActive, UUID managerId) {
+        this(name, contactEmail, phoneNumber, isActive, managerId, null);
     }
 }

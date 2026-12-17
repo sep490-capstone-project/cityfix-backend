@@ -11,13 +11,17 @@ import org.mapstruct.MappingTarget;
 public interface StepMapper {
     
     @Mapping(target = "subCategoryId", source = "subCategory.subCategoryId")
+    @Mapping(target = "requiredSpecialtyId", source = "requiredSpecialty.specialtyId")
+    @Mapping(target = "requiredSpecialtyName", source = "requiredSpecialty.name")
     StepResponse toResponse(Step step);
     
     @Mapping(target = "subCategory", ignore = true)
+    @Mapping(target = "requiredSpecialty", ignore = true)
     @Mapping(target = "stepId", ignore = true)
     Step toEntity(StepRequest request);
 
     @Mapping(target = "subCategory", ignore = true)
+    @Mapping(target = "requiredSpecialty", ignore = true)
     @Mapping(target = "stepId", ignore = true)
     void updateEntityFromRequest(StepRequest request, @MappingTarget Step step);
 }

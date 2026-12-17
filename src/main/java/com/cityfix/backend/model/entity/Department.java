@@ -1,5 +1,6 @@
 package com.cityfix.backend.model.entity;
 
+import com.cityfix.backend.model.enums.ManagementLevel;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -29,6 +30,11 @@ public class Department extends BaseEntity {
 
     @Column(name = "phone_number", length = 20)
     private String phoneNumber;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "management_level", nullable = false, length = 20)
+    private ManagementLevel managementLevel = ManagementLevel.WARD;
 
     @OneToMany(mappedBy = "department", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default

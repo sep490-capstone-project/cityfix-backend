@@ -1,5 +1,6 @@
 package com.cityfix.backend.model.dto.request;
 
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.Priority;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -27,6 +28,8 @@ public class SubCategoryRequest {
 
     @NotNull(message = "Priority is required")
     private Priority priority;
+
+    private ManagementLevel defaultLevel;
 
     @NotNull(message = "Is active is required")
     private Boolean isActive;

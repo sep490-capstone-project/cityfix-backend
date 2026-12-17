@@ -112,4 +112,41 @@ public interface UserDepartmentRepository extends JpaRepository<UserDepartment, 
     default List<User> findActiveManagersByDepartmentIds(Collection<UUID> departmentIds) {
         return findManagersByDepartmentIdsAndStatus(departmentIds, UserStatus.ACTIVE);
     }
+
+    @Query("""
+        SELECT COUNT(DISTINCT ud.user.userId) FROM UserDepartment ud
+        JOIN ud.user u
+        JOIN u.userProfile up
+        JOIN up.role r
+        WHERE ud.department.departmentId = :departmentId
+          AND UPPER(r.roleName) = 'STAFF'
+          AND u.status = :status
+          AND u.isDeleted = false
+        """)
+    long countStaffByDepartmentIdAndStatus(@Param("departmentId") UUID departmentId, @Param("status") UserStatus status);
+
+    default long countActiveStaffByDepartmentId(UUID departmentId) {
+        return countStaffByDepartmentIdAndStatus(departmentId, UserStatus.ACTIVE);
+    }
+
+    @Query("""
+        SELECT COUNT(DISTINCT ud.user.userId) FROM UserDepartment ud
+        JOIN ud.user u
+        JOIN u.userProfile up
+        JOIN up.role r
+        WHERE ud.department.departmentId = :departmentId
+          AND UPPER(r.roleName) = 'STAFF'
+          AND u.status = :status
+          AND u.isDeleted = false
+          AND (:excludeUserId IS NULL OR u.userId <> :excludeUserId)
+        """)
+    long countStaffByDepartmentIdAndStatusExcludingUser(
+            @Param("departmentId") UUID departmentId,
+            @Param("status") UserStatus status,
+            @Param("excludeUserId") UUID excludeUserId
+    );
+
+    default long countActiveStaffByDepartmentIdExcludingUser(UUID departmentId, UUID excludeUserId) {
+        return countStaffByDepartmentIdAndStatusExcludingUser(departmentId, UserStatus.ACTIVE, excludeUserId);
+    }
 }

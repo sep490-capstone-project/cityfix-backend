@@ -66,6 +66,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
     private final EmailService emailService;
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
+    private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
 
     private User getCurrentUser() {
         Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
@@ -144,12 +145,30 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 .orElse(null);
 
         if (existingStep != null) {
+            UUID previousAssigneeId = existingStep.getAssignee() != null ? existingStep.getAssignee().getUserId() : null;
             existingStep.setAssignee(assignee);
             existingStep.setStatus(status);
-            return ticketStepRepository.save(existingStep);
+            TicketStep saved = ticketStepRepository.save(existingStep);
+            syncStaffAvailabilityOnAssignment(previousAssigneeId, assignee, status);
+            return saved;
         } else {
             TicketStep newStep = ticketStepMapper.toTicketStep(ticket, step, assignee, status);
-            return ticketStepRepository.save(newStep);
+            TicketStep saved = ticketStepRepository.save(newStep);
+            syncStaffAvailabilityOnAssignment(null, assignee, status);
+            return saved;
+        }
+    }
+
+    private void syncStaffAvailabilityOnAssignment(UUID previousAssigneeId, User newAssignee, AssignmentStatus status) {
+        if (staffAvailabilitySyncService == null) {
+            return;
+        }
+        UUID newAssigneeId = newAssignee != null ? newAssignee.getUserId() : null;
+        if (newAssigneeId != null && (status == AssignmentStatus.ASSIGNED || status == AssignmentStatus.IN_PROGRESS)) {
+            staffAvailabilitySyncService.markBusy(newAssigneeId);
+        }
+        if (previousAssigneeId != null && !previousAssigneeId.equals(newAssigneeId)) {
+            staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(previousAssigneeId);
         }
     }
 
@@ -169,6 +188,15 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
         }
         if (!stepsToCancel.isEmpty()) {
             ticketStepRepository.saveAll(stepsToCancel);
+            if (staffAvailabilitySyncService != null) {
+                stepsToCancel.stream()
+                        .map(TicketStep::getAssignee)
+                        .filter(Objects::nonNull)
+                        .map(User::getUserId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .forEach(staffAvailabilitySyncService::refreshAvailabilityOnStepFreed);
+            }
         }
     }
 
@@ -752,6 +780,14 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 .collect(Collectors.toSet());
 
         // 1. Loại bỏ các step không còn nằm trong danh sách review
+        Set<UUID> previousAssigneeIds = ticket.getSteps().stream()
+                .filter(Objects::nonNull)
+                .map(TicketStep::getAssignee)
+                .filter(Objects::nonNull)
+                .map(User::getUserId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+
         ticket.getSteps().removeIf(ts -> ts.getStep() == null || !targetStepIds.contains(ts.getStep().getStepId()));
 
         Map<UUID, TicketStep> existingStepMap = ticket.getSteps().stream()
@@ -863,6 +899,23 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             List<TicketStep> copy = new ArrayList<>(savedSteps);
             ticket.getSteps().clear();
             ticket.getSteps().addAll(copy);
+        }
+        if (staffAvailabilitySyncService != null) {
+            Set<UUID> currentAssigneeIds = ticket.getSteps().stream()
+                    .filter(Objects::nonNull)
+                    .map(TicketStep::getAssignee)
+                    .filter(Objects::nonNull)
+                    .map(User::getUserId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+            for (UUID assignedId : currentAssigneeIds) {
+                staffAvailabilitySyncService.markBusy(assignedId);
+            }
+            for (UUID oldAssigneeId : previousAssigneeIds) {
+                if (!currentAssigneeIds.contains(oldAssigneeId)) {
+                    staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(oldAssigneeId);
+                }
+            }
         }
         return anchorSteps;
     }
@@ -1440,6 +1493,8 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             if (ticketWorkflowEngine != null) {
                 ticketWorkflowEngine.handleStepCompletion(stepId);
                 step = ticketStepRepository.findById(stepId).orElse(step);
+            } else if (staffAvailabilitySyncService != null && step.getAssignee() != null) {
+                staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(step.getAssignee().getUserId());
             }
 
             Ticket updatedTicket = step.getTicket() != null ? step.getTicket() : ticket;
@@ -1464,6 +1519,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             step = ticketStepRepository.save(step);
 
             if (currentStatus == AssignmentStatus.COMPLETED) {
+                if (staffAvailabilitySyncService != null && step.getAssignee() != null) {
+                    staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(step.getAssignee().getUserId());
+                }
                 if (ticket != null) {
                     if (prevTicketStatus == TicketStatus.COMPLETED) {
                         ticket.setStatus(TicketStatus.RESOLVED);
@@ -1509,6 +1567,10 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             step.setCompletedAt(null);
             step.setUpdatedAt(now);
             step = ticketStepRepository.save(step);
+
+            if (staffAvailabilitySyncService != null && step.getAssignee() != null) {
+                staffAvailabilitySyncService.markBusy(step.getAssignee().getUserId());
+            }
 
             if (ticket != null) {
                 if (prevTicketStatus != TicketStatus.IN_PROGRESS) {

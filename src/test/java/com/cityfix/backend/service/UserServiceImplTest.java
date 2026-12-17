@@ -1399,4 +1399,83 @@ class UserServiceImplTest {
         verifyNoInteractions(userRepository);
         verifyNoInteractions(tokenService);
     }
+
+    @Test
+    @DisplayName("login_staffWithCoordinates_updatesLastLoginLocationPoint4326")
+    void login_staffWithCoordinates_updatesLastLoginLocationPoint4326() {
+        User staffUser = new User();
+        staffUser.setUserId(UUID.randomUUID());
+        staffUser.setEmail("staff@cityfix.vn");
+        staffUser.setPasswordHash("encodedPass");
+        staffUser.setRole(new com.cityfix.backend.model.entity.Role(UUID.randomUUID(), "STAFF"));
+        staffUser.setStatus(UserStatus.ACTIVE);
+
+        when(loginAttemptService.getLockRemainingSeconds("staff@cityfix.vn")).thenReturn(0L);
+        when(userRepository.findByEmailAndIsDeletedFalse("staff@cityfix.vn")).thenReturn(Optional.of(staffUser));
+        when(passwordEncoder.matches("Password@123", "encodedPass")).thenReturn(true);
+        when(tokenService.generateAccessToken(staffUser)).thenReturn("access-token");
+        when(tokenService.generateRefreshToken(staffUser)).thenReturn("refresh-token");
+
+        LoginRequest req = LoginRequest.builder()
+                .email("staff@cityfix.vn")
+                .password("Password@123")
+                .latitude(10.7769)
+                .longitude(106.7009)
+                .build();
+
+        LoginResponse res = userService.login(req);
+
+        assertThat(res.getAccessToken()).isEqualTo("access-token");
+        assertThat(staffUser.getLastLoginLocation()).isNotNull();
+        assertThat(staffUser.getLastLoginLocation().getSRID()).isEqualTo(4326);
+        assertThat(staffUser.getLastLoginLocation().getY()).isEqualTo(10.7769);
+        assertThat(staffUser.getLastLoginLocation().getX()).isEqualTo(106.7009);
+        verify(userRepository).save(staffUser);
+    }
+
+    @Test
+    @DisplayName("login_staffWithoutCoordinates_doesNotSaveLastLoginLocation")
+    void login_staffWithoutCoordinates_doesNotSaveLastLoginLocation() {
+        User staffUser = new User();
+        staffUser.setUserId(UUID.randomUUID());
+        staffUser.setEmail("staff@cityfix.vn");
+        staffUser.setPasswordHash("encodedPass");
+        staffUser.setRole(new com.cityfix.backend.model.entity.Role(UUID.randomUUID(), "STAFF"));
+        staffUser.setStatus(UserStatus.ACTIVE);
+
+        when(loginAttemptService.getLockRemainingSeconds("staff@cityfix.vn")).thenReturn(0L);
+        when(userRepository.findByEmailAndIsDeletedFalse("staff@cityfix.vn")).thenReturn(Optional.of(staffUser));
+        when(passwordEncoder.matches("Password@123", "encodedPass")).thenReturn(true);
+        when(tokenService.generateAccessToken(staffUser)).thenReturn("access-token");
+        when(tokenService.generateRefreshToken(staffUser)).thenReturn("refresh-token");
+
+        LoginRequest req = new LoginRequest("staff@cityfix.vn", "Password@123");
+
+        userService.login(req);
+
+        assertThat(staffUser.getLastLoginLocation()).isNull();
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("login_residentWithCoordinates_doesNotSaveLastLoginLocation")
+    void login_residentWithCoordinates_doesNotSaveLastLoginLocation() {
+        when(loginAttemptService.getLockRemainingSeconds("nguyenvana@gmail.com")).thenReturn(0L);
+        when(userRepository.findByEmailAndIsDeletedFalse("nguyenvana@gmail.com")).thenReturn(Optional.of(mockUser));
+        when(passwordEncoder.matches("password123", mockUser.getPasswordHash())).thenReturn(true);
+        when(tokenService.generateAccessToken(mockUser)).thenReturn("access-token");
+        when(tokenService.generateRefreshToken(mockUser)).thenReturn("refresh-token");
+
+        LoginRequest req = LoginRequest.builder()
+                .email("nguyenvana@gmail.com")
+                .password("password123")
+                .latitude(10.7769)
+                .longitude(106.7009)
+                .build();
+
+        userService.login(req);
+
+        assertThat(mockUser.getLastLoginLocation()).isNull();
+        verify(userRepository, never()).save(any());
+    }
 }

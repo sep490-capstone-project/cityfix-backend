@@ -5,8 +5,10 @@ import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.mapper.StepMapper;
 import com.cityfix.backend.model.dto.request.StepRequest;
 import com.cityfix.backend.model.dto.response.StepResponse;
+import com.cityfix.backend.model.entity.Specialty;
 import com.cityfix.backend.model.entity.Step;
 import com.cityfix.backend.model.entity.SubCategory;
+import com.cityfix.backend.repository.SpecialtyRepository;
 import com.cityfix.backend.repository.StepRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
 import com.cityfix.backend.service.StepService;
@@ -29,6 +31,7 @@ public class StepServiceImpl implements StepService {
 
     private final StepRepository stepRepository;
     private final SubCategoryRepository subCategoryRepository;
+    private final SpecialtyRepository specialtyRepository;
     private final StepMapper stepMapper;
 
     @Override
@@ -37,8 +40,11 @@ public class StepServiceImpl implements StepService {
         SubCategory subCategory = subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(request.getSubCategoryId())
                 .orElseThrow(() -> new AppException(ErrorCode.SUBCATEGORY_NOT_FOUND));
 
+        Specialty requiredSpecialty = resolveRequiredSpecialty(request.getRequiredSpecialtyId());
+
         Step step = stepMapper.toEntity(request);
         step.setSubCategory(subCategory);
+        step.setRequiredSpecialty(requiredSpecialty);
         Step savedStep = stepRepository.save(step);
 
         recalculateSubCategorySla(subCategory);
@@ -57,7 +63,10 @@ public class StepServiceImpl implements StepService {
         SubCategory subCategory = subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(request.getSubCategoryId())
                 .orElseThrow(() -> new AppException(ErrorCode.SUBCATEGORY_NOT_FOUND));
 
+        Specialty requiredSpecialty = resolveRequiredSpecialty(request.getRequiredSpecialtyId());
+
         step.setSubCategory(subCategory);
+        step.setRequiredSpecialty(requiredSpecialty);
         step.setStepName(request.getStepName());
         step.setDescription(request.getDescription());
         step.setDuration(request.getDuration());
@@ -71,6 +80,18 @@ public class StepServiceImpl implements StepService {
         recalculateSubCategorySla(subCategory);
 
         return stepMapper.toResponse(savedStep);
+    }
+
+    private Specialty resolveRequiredSpecialty(UUID specialtyId) {
+        if (specialtyId == null) {
+            return null;
+        }
+        if (specialtyRepository == null) {
+            throw new AppException(ErrorCode.SPECIALTY_NOT_FOUND);
+        }
+        return specialtyRepository.findBySpecialtyIdAndIsDeletedFalse(specialtyId)
+                .filter(Specialty::isActive)
+                .orElseThrow(() -> new AppException(ErrorCode.SPECIALTY_NOT_FOUND));
     }
 
     @Override

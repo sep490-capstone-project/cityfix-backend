@@ -8,21 +8,30 @@ import com.cityfix.backend.model.dto.request.CreateDepartmentRequest;
 import com.cityfix.backend.model.dto.request.UpdateDepartmentRequest;
 import com.cityfix.backend.model.dto.response.DepartmentResponse;
 import com.cityfix.backend.model.dto.response.DepartmentUserResponse;
+import com.cityfix.backend.model.dto.response.SpecialtyResponse;
 import com.cityfix.backend.model.entity.Department;
 import com.cityfix.backend.model.entity.RoutingRule;
+import com.cityfix.backend.model.entity.Specialty;
+import com.cityfix.backend.model.entity.StaffSpecialty;
 import com.cityfix.backend.model.entity.SubCategory;
 import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.entity.UserDepartment;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.UserStatus;
 import com.cityfix.backend.repository.DepartmentRepository;
 import com.cityfix.backend.repository.RoutingRuleRepository;
+import com.cityfix.backend.repository.StaffSpecialtyRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
 import com.cityfix.backend.repository.UserDepartmentRepository;
 import com.cityfix.backend.repository.UserRepository;
 import com.cityfix.backend.service.DepartmentService;
+import com.cityfix.backend.util.SecurityUtils;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,16 +58,23 @@ public class DepartmentServiceImpl implements DepartmentService {
     private final UserDepartmentRepository userDepartmentRepository;
     private final SubCategoryRepository subCategoryRepository;
     private final RoutingRuleRepository routingRuleRepository;
+    private final StaffSpecialtyRepository staffSpecialtyRepository;
+    private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final DepartmentMapper departmentMapper;
 
     @Override
     @Transactional
     public DepartmentResponse createDepartment(CreateDepartmentRequest request) {
-        if (departmentRepository.existsByNameAndIsDeletedFalse(request.name())) {
+        String normalizedName = normalizeDepartmentName(request.name());
+        if (departmentRepository.existsByNameIgnoreCaseAndIsDeletedFalse(normalizedName)) {
             throw new AppException(ErrorCode.DEPARTMENT_NAME_EXISTS);
         }
 
         Department department = departmentMapper.toEntity(request);
+        department.setName(normalizedName);
+        if (department.getManagementLevel() == null) {
+            department.setManagementLevel(request.managementLevel() != null ? request.managementLevel() : ManagementLevel.WARD);
+        }
         Department savedDepartment = departmentRepository.save(department);
 
         return departmentMapper.toResponse(savedDepartment);
@@ -75,15 +91,30 @@ public class DepartmentServiceImpl implements DepartmentService {
             throw new AppException(ErrorCode.DEPARTMENT_NOT_FOUND);
         }
 
-        String targetName = request.name() != null ? request.name() : department.getName();
-        boolean nameChanged = request.name() != null && !request.name().equals(department.getName());
+        String currentNormalizedName = normalizeDepartmentNameOrNull(department.getName());
+        String targetName = request.name() != null ? normalizeDepartmentName(request.name()) : currentNormalizedName;
+        boolean nameChanged = targetName != null
+                && (currentNormalizedName == null || !targetName.equalsIgnoreCase(currentNormalizedName));
         if ((nameChanged || isReactivating) && targetName != null) {
-            if (departmentRepository.existsByNameAndDepartmentIdNotAndIsDeletedFalse(targetName, id)) {
+            if (departmentRepository.existsByNameIgnoreCaseAndDepartmentIdNotAndIsDeletedFalse(targetName, id)) {
                 throw new AppException(ErrorCode.DEPARTMENT_NAME_EXISTS);
             }
         }
 
+        if (request.managementLevel() == ManagementLevel.THIRD_PARTY
+                && userDepartmentRepository.countActiveStaffByDepartmentId(id) > 1) {
+            throw new AppException(ErrorCode.THIRD_PARTY_SINGLE_STAFF_LIMIT);
+        }
+
         departmentMapper.updateEntityFromRequest(request, department);
+        if (targetName != null) {
+            department.setName(targetName);
+        }
+        if (request.managementLevel() != null) {
+            department.setManagementLevel(request.managementLevel());
+        } else if (department.getManagementLevel() == null) {
+            department.setManagementLevel(ManagementLevel.WARD);
+        }
 
         if (request.isActive() != null) {
             if (Boolean.FALSE.equals(request.isActive())) {
@@ -105,6 +136,8 @@ public class DepartmentServiceImpl implements DepartmentService {
     public DepartmentResponse getDepartmentById(UUID id) {
         Department department = departmentRepository.findByDepartmentIdAndIsDeletedFalse(id)
                 .orElseThrow(() -> new AppException(ErrorCode.DEPARTMENT_NOT_FOUND));
+
+        enforceManagerDepartmentScope(id);
 
         return departmentMapper.toResponse(department);
     }
@@ -167,6 +200,9 @@ public class DepartmentServiceImpl implements DepartmentService {
 
         if (request.getUserIds() != null) {
             List<UUID> distinctUserIds = request.getUserIds().stream().distinct().toList();
+            List<User> usersToAdd = new ArrayList<>();
+            long newActiveStaffCount = 0;
+
             for (UUID userId : distinctUserIds) {
                 User user = userRepository.findById(userId)
                         .orElseThrow(() -> new AppException(ErrorCode.ACCOUNT_NOT_FOUND));
@@ -181,13 +217,27 @@ public class DepartmentServiceImpl implements DepartmentService {
                 }
 
                 if (!userDepartmentRepository.existsByUserUserIdAndDepartmentDepartmentId(userId, departmentId)) {
-                    UserDepartment mapping = UserDepartment.builder()
-                            .user(user)
-                            .department(department)
-                            .createdAt(LocalDateTime.now())
-                            .build();
-                    userDepartmentRepository.save(mapping);
+                    usersToAdd.add(user);
+                    if ("STAFF".equals(roleName) && user.getStatus() == UserStatus.ACTIVE) {
+                        newActiveStaffCount++;
+                    }
                 }
+            }
+
+            if (department.getManagementLevel() == ManagementLevel.THIRD_PARTY && newActiveStaffCount > 0) {
+                long existingActiveStaffCount = userDepartmentRepository.countActiveStaffByDepartmentId(departmentId);
+                if (existingActiveStaffCount + newActiveStaffCount > 1) {
+                    throw new AppException(ErrorCode.THIRD_PARTY_SINGLE_STAFF_LIMIT);
+                }
+            }
+
+            for (User user : usersToAdd) {
+                UserDepartment mapping = UserDepartment.builder()
+                        .user(user)
+                        .department(department)
+                        .createdAt(LocalDateTime.now())
+                        .build();
+                userDepartmentRepository.save(mapping);
             }
         }
 
@@ -212,10 +262,14 @@ public class DepartmentServiceImpl implements DepartmentService {
         departmentRepository.findByDepartmentIdAndIsDeletedFalse(departmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.DEPARTMENT_NOT_FOUND));
 
-        return userDepartmentRepository.findDepartmentUsersWithRole(departmentId).stream()
+        enforceManagerDepartmentScope(departmentId);
+
+        List<DepartmentUserResponse> responses = userDepartmentRepository.findDepartmentUsersWithRole(departmentId).stream()
                 .map(departmentMapper::toDepartmentUserResponse)
                 .filter(Objects::nonNull)
                 .toList();
+        enrichSpecialties(responses);
+        return responses;
     }
 
     @Override
@@ -261,6 +315,11 @@ public class DepartmentServiceImpl implements DepartmentService {
                         rulesByCategoryId.getOrDefault(catId, Collections.emptyList()), province, ward).stream())
                 .collect(Collectors.toCollection(LinkedHashSet::new));
 
+        Set<UUID> managerScopeDeptIds = resolveManagerScopeDepartmentIdsIfManager();
+        if (managerScopeDeptIds != null) {
+            matchedDepartmentIds.retainAll(managerScopeDeptIds);
+        }
+
         if (matchedDepartmentIds.isEmpty()) {
             return Collections.emptyList();
         }
@@ -276,7 +335,142 @@ public class DepartmentServiceImpl implements DepartmentService {
             }
         }
 
-        return new ArrayList<>(staffMap.values());
+        List<DepartmentUserResponse> responses = new ArrayList<>(staffMap.values());
+        enrichSpecialties(responses);
+        return responses;
+    }
+
+    private void enrichSpecialties(List<DepartmentUserResponse> responses) {
+        if (responses == null || responses.isEmpty() || staffSpecialtyRepository == null) {
+            return;
+        }
+        List<UUID> staffIds = responses.stream()
+                .filter(Objects::nonNull)
+                .map(DepartmentUserResponse::getUserId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (staffIds.isEmpty()) {
+            return;
+        }
+        List<StaffSpecialty> mappings = staffSpecialtyRepository.findActiveMappingsWithSpecialtyByStaffIdIn(staffIds);
+        if (mappings == null || mappings.isEmpty()) {
+            return;
+        }
+        Map<UUID, List<SpecialtyResponse>> specialtiesByStaffId = new HashMap<>();
+        for (StaffSpecialty ss : mappings) {
+            if (ss != null && ss.getStaff() != null && ss.getStaff().getUserId() != null
+                    && ss.getSpecialty() != null && ss.getSpecialty().isActive() && !ss.getSpecialty().isDeleted()) {
+                Specialty sp = ss.getSpecialty();
+                specialtiesByStaffId.computeIfAbsent(ss.getStaff().getUserId(), k -> new ArrayList<>())
+                        .add(SpecialtyResponse.builder()
+                                .specialtyId(sp.getSpecialtyId())
+                                .name(sp.getName())
+                                .description(sp.getDescription())
+                                .isActive(sp.isActive())
+                                .build());
+            }
+        }
+        for (DepartmentUserResponse resp : responses) {
+            if (resp != null && resp.getUserId() != null) {
+                resp.setSpecialties(specialtiesByStaffId.getOrDefault(resp.getUserId(), Collections.emptyList()));
+            }
+        }
+    }
+
+    private String normalizeDepartmentName(String rawName) {
+        String normalized = normalizeDepartmentNameOrNull(rawName);
+        if (normalized == null || normalized.isEmpty()) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Tên phòng ban không được để trống");
+        }
+        return normalized;
+    }
+
+    private String normalizeDepartmentNameOrNull(String rawName) {
+        if (rawName == null) {
+            return null;
+        }
+        String normalized = rawName.trim().replaceAll("\\s+", " ");
+        return normalized.isEmpty() ? null : normalized;
+    }
+
+    private void enforceManagerDepartmentScope(UUID departmentId) {
+        Set<UUID> managerDeptIds = resolveManagerScopeDepartmentIdsIfManager();
+        if (managerDeptIds != null && !managerDeptIds.contains(departmentId)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Bạn không có quyền truy cập phòng ban ngoài phạm vi quản lý.");
+        }
+    }
+
+    /**
+     * Trả về tập departmentId mà MANAGER hiện tại được quyền quản lý;
+     * trả về {@code null} nếu người dùng hiện tại không phải MANAGER (VD: ADMIN hoặc chưa có SecurityContext trong test nội bộ).
+     */
+    private Set<UUID> resolveManagerScopeDepartmentIdsIfManager() {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            return null;
+        }
+
+        User currentUser = resolveCurrentUser(auth);
+        if (currentUser == null || isRole(currentUser, "ADMIN") || !isRole(currentUser, "MANAGER")) {
+            return null;
+        }
+
+        if (managerDepartmentAccessValidator != null) {
+            return managerDepartmentAccessValidator.requireManagedDepartmentIds(currentUser);
+        }
+
+        Set<UUID> deptIds = new LinkedHashSet<>();
+        if (currentUser.getUserId() != null && userDepartmentRepository != null) {
+            List<Department> fromDb = userDepartmentRepository.findDepartmentsByUserId(currentUser.getUserId());
+            if (fromDb != null) {
+                for (Department d : fromDb) {
+                    if (d != null && !d.isDeleted() && d.getDepartmentId() != null) {
+                        deptIds.add(d.getDepartmentId());
+                    }
+                }
+            }
+        }
+        if (currentUser.getUserDepartments() != null) {
+            currentUser.getUserDepartments().stream()
+                    .filter(Objects::nonNull)
+                    .map(UserDepartment::getDepartment)
+                    .filter(d -> d != null && !d.isDeleted() && d.getDepartmentId() != null)
+                    .map(Department::getDepartmentId)
+                    .forEach(deptIds::add);
+        }
+        if (deptIds.isEmpty()) {
+            throw new AppException(ErrorCode.USER_NOT_IN_DEPARTMENT);
+        }
+        return deptIds;
+    }
+
+    private User resolveCurrentUser(Authentication auth) {
+        Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
+        if (principalOpt.isPresent()) {
+            return principalOpt.get();
+        }
+        String email = null;
+        try {
+            email = SecurityUtils.getCurrentUserEmail();
+        } catch (AppException ignored) {
+            return null;
+        }
+        if (email == null || email.isBlank() || userRepository == null) {
+            return null;
+        }
+        final String resolvedEmail = email;
+        return userRepository.findByEmailAndIsDeletedFalse(resolvedEmail)
+                .or(() -> userRepository.findByEmail(resolvedEmail))
+                .orElse(null);
+    }
+
+    private boolean isRole(User user, String expectedRole) {
+        if (user == null || user.getRole() == null || user.getRole().getRoleName() == null) {
+            return false;
+        }
+        String actual = user.getRole().getRoleName().trim().toUpperCase();
+        return expectedRole.equals(actual) || ("ROLE_" + expectedRole).equals(actual);
     }
 
     private boolean isActiveStaffMapping(UserDepartment ud) {

@@ -301,6 +301,26 @@ public enum ErrorCode {
     AI_PROMPT_UPLOAD_FAILED(
             HttpStatus.INTERNAL_SERVER_ERROR,
             "Tải tệp AI Prompt PDF lên Cloudinary thất bại."
+    ),
+
+    SPECIALTY_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy chuyên môn"
+    ),
+
+    SPECIALTY_NAME_EXISTS(
+            HttpStatus.CONFLICT,
+            "Tên chuyên môn đã tồn tại"
+    ),
+
+    THIRD_PARTY_SINGLE_STAFF_LIMIT(
+            HttpStatus.CONFLICT,
+            "Cơ quan bên thứ 3 (THIRD_PARTY) chỉ được phép có duy nhất 1 tài khoản Staff đang hoạt động"
+    ),
+
+    USER_NOT_STAFF(
+            HttpStatus.BAD_REQUEST,
+            "Tài khoản mục tiêu không có vai trò STAFF"
     );
 
     private final HttpStatus status;

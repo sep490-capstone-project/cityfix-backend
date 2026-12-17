@@ -4,6 +4,7 @@ import com.cityfix.backend.model.enums.UserStatus;
 import jakarta.persistence.*;
 import lombok.*;
 import org.hibernate.LazyInitializationException;
+import org.locationtech.jts.geom.Point;
 
 import java.security.Principal;
 import java.util.ArrayList;
@@ -120,6 +121,36 @@ public class User extends BaseEntity implements Principal {
         ensureUserProfile().setRole(role);
     }
 
+    public Boolean getIsAvailable() {
+        if (userProfile == null || userProfile.getIsAvailable() == null) {
+            return Boolean.TRUE;
+        }
+        return userProfile.getIsAvailable();
+    }
+
+    public void setIsAvailable(Boolean isAvailable) {
+        ensureUserProfile().setIsAvailable(isAvailable != null ? isAvailable : Boolean.TRUE);
+    }
+
+    public Point getLastLoginLocation() {
+        return userProfile != null ? userProfile.getLastLoginLocation() : null;
+    }
+
+    public void setLastLoginLocation(Point lastLoginLocation) {
+        ensureUserProfile().setLastLoginLocation(lastLoginLocation);
+    }
+
+    public Integer getCompletedTasksCount() {
+        if (userProfile == null || userProfile.getCompletedTasksCount() == null) {
+            return 0;
+        }
+        return userProfile.getCompletedTasksCount();
+    }
+
+    public void setCompletedTasksCount(Integer completedTasksCount) {
+        ensureUserProfile().setCompletedTasksCount(completedTasksCount != null ? completedTasksCount : 0);
+    }
+
     // ─── Delegating Getters & Setters for UserAddress ─────────────────────────
 
     public String getProvince() {
@@ -222,6 +253,21 @@ public class User extends BaseEntity implements Principal {
 
         public UserBuilder role(Role role) {
             ensureBuilderProfile().setRole(role);
+            return this;
+        }
+
+        public UserBuilder isAvailable(Boolean isAvailable) {
+            ensureBuilderProfile().setIsAvailable(isAvailable != null ? isAvailable : Boolean.TRUE);
+            return this;
+        }
+
+        public UserBuilder lastLoginLocation(Point lastLoginLocation) {
+            ensureBuilderProfile().setLastLoginLocation(lastLoginLocation);
+            return this;
+        }
+
+        public UserBuilder completedTasksCount(Integer completedTasksCount) {
+            ensureBuilderProfile().setCompletedTasksCount(completedTasksCount != null ? completedTasksCount : 0);
             return this;
         }
 

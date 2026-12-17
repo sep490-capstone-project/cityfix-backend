@@ -90,6 +90,7 @@ public class TicketServiceImpl implements TicketService {
     private final LocationProperties locationProperties;
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
+    private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
 
     private static final List<String> ALLOWED_IMAGE_MIME_TYPES = List.of(
             "image/jpeg",
@@ -225,6 +226,7 @@ public class TicketServiceImpl implements TicketService {
                 .orElse(null);
 
         if (existingStep != null) {
+            UUID previousAssigneeId = existingStep.getAssignee() != null ? existingStep.getAssignee().getUserId() : null;
             existingStep.setAssignee(assignee);
             existingStep.setStatus(status);
             if (startedAt != null) {
@@ -234,6 +236,7 @@ public class TicketServiceImpl implements TicketService {
                 existingStep.setDeadline(deadline);
             }
             ticketStepRepository.save(existingStep);
+            syncStaffAvailabilityOnAssignment(previousAssigneeId, assignee, status);
         } else {
             TicketStep ts = ticketStepMapper.toTicketStepWithTimeline(ticket, step, assignee, status, startedAt, deadline, null);
             if (ts == null) {
@@ -258,6 +261,20 @@ public class TicketServiceImpl implements TicketService {
             }
             ticketStepRepository.save(ts);
             ticket.getSteps().add(ts);
+            syncStaffAvailabilityOnAssignment(null, assignee, status);
+        }
+    }
+
+    private void syncStaffAvailabilityOnAssignment(UUID previousAssigneeId, User newAssignee, AssignmentStatus status) {
+        if (staffAvailabilitySyncService == null) {
+            return;
+        }
+        UUID newAssigneeId = newAssignee != null ? newAssignee.getUserId() : null;
+        if (newAssigneeId != null && (status == AssignmentStatus.ASSIGNED || status == AssignmentStatus.IN_PROGRESS)) {
+            staffAvailabilitySyncService.markBusy(newAssigneeId);
+        }
+        if (previousAssigneeId != null && !previousAssigneeId.equals(newAssigneeId)) {
+            staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(previousAssigneeId);
         }
     }
 
@@ -277,6 +294,15 @@ public class TicketServiceImpl implements TicketService {
         }
         if (!stepsToCancel.isEmpty()) {
             ticketStepRepository.saveAll(stepsToCancel);
+            if (staffAvailabilitySyncService != null) {
+                stepsToCancel.stream()
+                        .map(TicketStep::getAssignee)
+                        .filter(Objects::nonNull)
+                        .map(User::getUserId)
+                        .filter(Objects::nonNull)
+                        .distinct()
+                        .forEach(staffAvailabilitySyncService::refreshAvailabilityOnStepFreed);
+            }
         }
     }
 
@@ -1103,9 +1129,11 @@ public class TicketServiceImpl implements TicketService {
             }
         }
 
+        UUID previousAssigneeId = stepToAssign.getAssignee() != null ? stepToAssign.getAssignee().getUserId() : null;
         stepToAssign.setAssignee(assignee);
         stepToAssign.setStatus(AssignmentStatus.ASSIGNED);
         ticketStepRepository.save(stepToAssign);
+        syncStaffAvailabilityOnAssignment(previousAssigneeId, assignee, AssignmentStatus.ASSIGNED);
 
         TicketStatus prevStatus = ticket.getStatus();
         ticket.setStatus(TicketStatus.ASSIGNED);
