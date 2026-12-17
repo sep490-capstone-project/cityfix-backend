@@ -49,6 +49,7 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
     private final TicketHistoryMapper ticketHistoryMapper;
     private final com.cityfix.backend.service.NotificationService notificationService;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
+    private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -95,6 +96,10 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
             staffDeadlineViolationService.recordViolationOnStepCompletion(completedStep);
         }
 
+        if (staffAvailabilitySyncService != null && completedStep.getAssignee() != null) {
+            staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(completedStep.getAssignee().getUserId());
+        }
+
         // Fetch all steps for this ticket with dependencies eager-loaded
         List<TicketStep> steps = ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(ticketId);
         if (steps == null || steps.isEmpty()) {
@@ -130,6 +135,10 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
                 candidateStep.setUpdatedAt(now);
                 ticketStepRepository.save(candidateStep);
                 activatedSteps.add(candidateStep);
+
+                if (staffAvailabilitySyncService != null && candidateStep.getAssignee() != null) {
+                    staffAvailabilitySyncService.markBusy(candidateStep.getAssignee().getUserId());
+                }
 
                 // Record history for each activated step
                 User actor = completedStep.getAssignee() != null ? completedStep.getAssignee() : ticket.getUser();
@@ -313,6 +322,10 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
             notificationService.notifyStepReopenedForStaff(reopenedStep, actor, reason);
         }
 
+        if (staffAvailabilitySyncService != null && reopenedStep.getAssignee() != null) {
+            staffAvailabilitySyncService.markBusy(reopenedStep.getAssignee().getUserId());
+        }
+
         if (stepsToRevert.isEmpty()) {
             return;
         }
@@ -336,6 +349,10 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
             dependentStep.setUpdatedAt(now);
             // Giữ nguyên dependentStep.notes (hướng dẫn của Manager)
             ticketStepRepository.save(dependentStep);
+
+            if (staffAvailabilitySyncService != null && dependentStep.getAssignee() != null) {
+                staffAvailabilitySyncService.markBusy(dependentStep.getAssignee().getUserId());
+            }
 
             String dependentStepName = (dependentStep.getStep() != null && dependentStep.getStep().getStepName() != null)
                     ? dependentStep.getStep().getStepName()

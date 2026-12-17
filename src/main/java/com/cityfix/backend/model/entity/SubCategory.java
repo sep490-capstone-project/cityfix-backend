@@ -1,5 +1,6 @@
 package com.cityfix.backend.model.entity;
 
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.Priority;
 import jakarta.persistence.*;
 import lombok.*;
@@ -36,6 +37,11 @@ public class SubCategory extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(length = 50, nullable = false)
     private Priority priority;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "default_level", nullable = false, length = 20)
+    private ManagementLevel defaultLevel = ManagementLevel.WARD;
 
     @Builder.Default
     @Column(name = "is_active", nullable = false)

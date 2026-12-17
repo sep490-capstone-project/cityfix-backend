@@ -56,6 +56,7 @@ public class TicketStepServiceImpl implements TicketStepService {
     private final com.cityfix.backend.service.NotificationService notificationService;
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
+    private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
 
     private User getCurrentUser() {
         java.util.Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
@@ -193,6 +194,9 @@ public class TicketStepServiceImpl implements TicketStepService {
         }
 
         if (status == AssignmentStatus.IN_PROGRESS && prevStatus != AssignmentStatus.IN_PROGRESS) {
+            if (staffAvailabilitySyncService != null && step.getAssignee() != null) {
+                staffAvailabilitySyncService.markBusy(step.getAssignee().getUserId());
+            }
             TicketStep stepWithDetails = ticketStepRepository.findByIdWithAssigneeAndDepartment(stepId)
                     .orElse(step);
             User staffToNotify = (stepWithDetails.getAssignee() != null)
@@ -240,7 +244,12 @@ public class TicketStepServiceImpl implements TicketStepService {
 
         managerDepartmentAccessValidator.validateStepAccess(currentUser, step, false);
 
+        UUID assigneeId = step.getAssignee() != null ? step.getAssignee().getUserId() : null;
         ticketStepRepository.delete(step);
+
+        if (staffAvailabilitySyncService != null && assigneeId != null) {
+            staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(assigneeId);
+        }
 
         Ticket ticket = step.getTicket();
         if (ticket != null) {

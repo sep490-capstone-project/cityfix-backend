@@ -5,8 +5,10 @@ import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.mapper.StepMapper;
 import com.cityfix.backend.model.dto.request.StepRequest;
 import com.cityfix.backend.model.dto.response.StepResponse;
+import com.cityfix.backend.model.entity.Specialty;
 import com.cityfix.backend.model.entity.Step;
 import com.cityfix.backend.model.entity.SubCategory;
+import com.cityfix.backend.repository.SpecialtyRepository;
 import com.cityfix.backend.repository.StepRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
 import com.cityfix.backend.service.impl.StepServiceImpl;
@@ -32,6 +34,9 @@ class StepServiceTest {
 
     @Mock
     private SubCategoryRepository subCategoryRepository;
+
+    @Mock
+    private SpecialtyRepository specialtyRepository;
 
     @Mock
     private StepMapper stepMapper;
@@ -244,6 +249,38 @@ class StepServiceTest {
 
         AppException ex = assertThrows(AppException.class, () -> stepService.updateStep(stepId, request));
         assertEquals(ErrorCode.SUBCATEGORY_NOT_FOUND, ex.getErrorCode());
+        verify(stepRepository, never()).save(any());
+    }
+
+    @Test
+    void createStep_WithRequiredSpecialty_SetsSpecialty() {
+        UUID specialtyId = UUID.randomUUID();
+        Specialty specialty = Specialty.builder().specialtyId(specialtyId).name("Cưa cắt cây xanh").isActive(true).build();
+        request.setRequiredSpecialtyId(specialtyId);
+
+        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCategoryId)).thenReturn(Optional.of(subCategory));
+        when(specialtyRepository.findBySpecialtyIdAndIsDeletedFalse(specialtyId)).thenReturn(Optional.of(specialty));
+        when(stepMapper.toEntity(request)).thenReturn(step);
+        when(stepRepository.save(any(Step.class))).thenReturn(step);
+        when(stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subCategoryId)).thenReturn(java.util.List.of(step));
+        when(stepMapper.toResponse(step)).thenReturn(response);
+
+        stepService.createStep(request);
+
+        assertEquals(specialty, step.getRequiredSpecialty());
+        verify(specialtyRepository).findBySpecialtyIdAndIsDeletedFalse(specialtyId);
+    }
+
+    @Test
+    void createStep_WithMissingSpecialty_ThrowsSpecialtyNotFound() {
+        UUID specialtyId = UUID.randomUUID();
+        request.setRequiredSpecialtyId(specialtyId);
+
+        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCategoryId)).thenReturn(Optional.of(subCategory));
+        when(specialtyRepository.findBySpecialtyIdAndIsDeletedFalse(specialtyId)).thenReturn(Optional.empty());
+
+        AppException ex = assertThrows(AppException.class, () -> stepService.createStep(request));
+        assertEquals(ErrorCode.SPECIALTY_NOT_FOUND, ex.getErrorCode());
         verify(stepRepository, never()).save(any());
     }
 }

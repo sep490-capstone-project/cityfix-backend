@@ -7,8 +7,10 @@ import com.cityfix.backend.model.dto.response.DepartmentUserResponse;
 import com.cityfix.backend.model.entity.Department;
 import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.entity.UserDepartment;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import org.mapstruct.*;
 
+import java.util.Collections;
 import java.util.List;
 
 @Mapper(componentModel = "spring", nullValuePropertyMappingStrategy = NullValuePropertyMappingStrategy.IGNORE)
@@ -16,12 +18,14 @@ public interface DepartmentMapper {
 
     @Mapping(target = "departmentId", ignore = true)
     @Mapping(target = "userDepartments", ignore = true)
+    @Mapping(target = "managementLevel", expression = "java(request.managementLevel() != null ? request.managementLevel() : com.cityfix.backend.model.enums.ManagementLevel.WARD)")
     Department toEntity(CreateDepartmentRequest request);
 
     @Mapping(target = "officerCount", expression = "java(countActiveOfficers(department))")
     @Mapping(target = "isActive", expression = "java(!department.isDeleted())")
     @Mapping(target = "managerId", ignore = true)
     @Mapping(target = "managerName", ignore = true)
+    @Mapping(target = "managementLevel", expression = "java(department.getManagementLevel() != null ? department.getManagementLevel() : com.cityfix.backend.model.enums.ManagementLevel.WARD)")
     DepartmentResponse toResponse(Department department);
 
     default DepartmentResponse toResponseWithOfficerCount(Department department, int officerCount) {
@@ -36,7 +40,8 @@ public interface DepartmentMapper {
                 officerCount,
                 !department.isDeleted(),
                 null,
-                null
+                null,
+                department.getManagementLevel() != null ? department.getManagementLevel() : ManagementLevel.WARD
         );
     }
 
@@ -76,6 +81,9 @@ public interface DepartmentMapper {
                 .roleName(u.getRole() != null ? u.getRole().getRoleName() : null)
                 .status(u.getStatus())
                 .joinedAt(userDepartment.getCreatedAt())
+                .isAvailable(u.getIsAvailable())
+                .completedTasksCount(u.getCompletedTasksCount())
+                .specialties(Collections.emptyList())
                 .build();
     }
 }

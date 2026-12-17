@@ -8,14 +8,19 @@ import com.cityfix.backend.model.dto.request.CreateDepartmentRequest;
 import com.cityfix.backend.model.dto.request.UpdateDepartmentRequest;
 import com.cityfix.backend.model.dto.response.DepartmentResponse;
 import com.cityfix.backend.model.dto.response.DepartmentUserResponse;
+import com.cityfix.backend.model.dto.response.SpecialtyResponse;
 import com.cityfix.backend.model.entity.Department;
 import com.cityfix.backend.model.entity.RoutingRule;
+import com.cityfix.backend.model.entity.Specialty;
+import com.cityfix.backend.model.entity.StaffSpecialty;
 import com.cityfix.backend.model.entity.SubCategory;
 import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.entity.UserDepartment;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.UserStatus;
 import com.cityfix.backend.repository.DepartmentRepository;
 import com.cityfix.backend.repository.RoutingRuleRepository;
+import com.cityfix.backend.repository.StaffSpecialtyRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
 import com.cityfix.backend.repository.UserDepartmentRepository;
 import com.cityfix.backend.repository.UserRepository;
@@ -49,6 +54,7 @@ public class DepartmentServiceImpl implements DepartmentService {
     private final UserDepartmentRepository userDepartmentRepository;
     private final SubCategoryRepository subCategoryRepository;
     private final RoutingRuleRepository routingRuleRepository;
+    private final StaffSpecialtyRepository staffSpecialtyRepository;
     private final DepartmentMapper departmentMapper;
 
     @Override
@@ -59,6 +65,9 @@ public class DepartmentServiceImpl implements DepartmentService {
         }
 
         Department department = departmentMapper.toEntity(request);
+        if (department.getManagementLevel() == null) {
+            department.setManagementLevel(request.managementLevel() != null ? request.managementLevel() : ManagementLevel.WARD);
+        }
         Department savedDepartment = departmentRepository.save(department);
 
         return departmentMapper.toResponse(savedDepartment);
@@ -83,7 +92,17 @@ public class DepartmentServiceImpl implements DepartmentService {
             }
         }
 
+        if (request.managementLevel() == ManagementLevel.THIRD_PARTY
+                && userDepartmentRepository.countActiveStaffByDepartmentId(id) > 1) {
+            throw new AppException(ErrorCode.THIRD_PARTY_SINGLE_STAFF_LIMIT);
+        }
+
         departmentMapper.updateEntityFromRequest(request, department);
+        if (request.managementLevel() != null) {
+            department.setManagementLevel(request.managementLevel());
+        } else if (department.getManagementLevel() == null) {
+            department.setManagementLevel(ManagementLevel.WARD);
+        }
 
         if (request.isActive() != null) {
             if (Boolean.FALSE.equals(request.isActive())) {
@@ -167,6 +186,9 @@ public class DepartmentServiceImpl implements DepartmentService {
 
         if (request.getUserIds() != null) {
             List<UUID> distinctUserIds = request.getUserIds().stream().distinct().toList();
+            List<User> usersToAdd = new ArrayList<>();
+            long newActiveStaffCount = 0;
+
             for (UUID userId : distinctUserIds) {
                 User user = userRepository.findById(userId)
                         .orElseThrow(() -> new AppException(ErrorCode.ACCOUNT_NOT_FOUND));
@@ -181,13 +203,27 @@ public class DepartmentServiceImpl implements DepartmentService {
                 }
 
                 if (!userDepartmentRepository.existsByUserUserIdAndDepartmentDepartmentId(userId, departmentId)) {
-                    UserDepartment mapping = UserDepartment.builder()
-                            .user(user)
-                            .department(department)
-                            .createdAt(LocalDateTime.now())
-                            .build();
-                    userDepartmentRepository.save(mapping);
+                    usersToAdd.add(user);
+                    if ("STAFF".equals(roleName) && user.getStatus() == UserStatus.ACTIVE) {
+                        newActiveStaffCount++;
+                    }
                 }
+            }
+
+            if (department.getManagementLevel() == ManagementLevel.THIRD_PARTY && newActiveStaffCount > 0) {
+                long existingActiveStaffCount = userDepartmentRepository.countActiveStaffByDepartmentId(departmentId);
+                if (existingActiveStaffCount + newActiveStaffCount > 1) {
+                    throw new AppException(ErrorCode.THIRD_PARTY_SINGLE_STAFF_LIMIT);
+                }
+            }
+
+            for (User user : usersToAdd) {
+                UserDepartment mapping = UserDepartment.builder()
+                        .user(user)
+                        .department(department)
+                        .createdAt(LocalDateTime.now())
+                        .build();
+                userDepartmentRepository.save(mapping);
             }
         }
 
@@ -212,10 +248,12 @@ public class DepartmentServiceImpl implements DepartmentService {
         departmentRepository.findByDepartmentIdAndIsDeletedFalse(departmentId)
                 .orElseThrow(() -> new AppException(ErrorCode.DEPARTMENT_NOT_FOUND));
 
-        return userDepartmentRepository.findDepartmentUsersWithRole(departmentId).stream()
+        List<DepartmentUserResponse> responses = userDepartmentRepository.findDepartmentUsersWithRole(departmentId).stream()
                 .map(departmentMapper::toDepartmentUserResponse)
                 .filter(Objects::nonNull)
                 .toList();
+        enrichSpecialties(responses);
+        return responses;
     }
 
     @Override
@@ -276,7 +314,46 @@ public class DepartmentServiceImpl implements DepartmentService {
             }
         }
 
-        return new ArrayList<>(staffMap.values());
+        List<DepartmentUserResponse> responses = new ArrayList<>(staffMap.values());
+        enrichSpecialties(responses);
+        return responses;
+    }
+
+    private void enrichSpecialties(List<DepartmentUserResponse> responses) {
+        if (responses == null || responses.isEmpty() || staffSpecialtyRepository == null) {
+            return;
+        }
+        List<UUID> staffIds = responses.stream()
+                .filter(Objects::nonNull)
+                .map(DepartmentUserResponse::getUserId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (staffIds.isEmpty()) {
+            return;
+        }
+        List<StaffSpecialty> mappings = staffSpecialtyRepository.findActiveMappingsWithSpecialtyByStaffIdIn(staffIds);
+        if (mappings == null || mappings.isEmpty()) {
+            return;
+        }
+        Map<UUID, List<SpecialtyResponse>> specialtiesByStaffId = new HashMap<>();
+        for (StaffSpecialty ss : mappings) {
+            if (ss != null && ss.getStaff() != null && ss.getStaff().getUserId() != null && ss.getSpecialty() != null) {
+                Specialty sp = ss.getSpecialty();
+                specialtiesByStaffId.computeIfAbsent(ss.getStaff().getUserId(), k -> new ArrayList<>())
+                        .add(SpecialtyResponse.builder()
+                                .specialtyId(sp.getSpecialtyId())
+                                .name(sp.getName())
+                                .description(sp.getDescription())
+                                .isActive(sp.isActive())
+                                .build());
+            }
+        }
+        for (DepartmentUserResponse resp : responses) {
+            if (resp != null && resp.getUserId() != null) {
+                resp.setSpecialties(specialtiesByStaffId.getOrDefault(resp.getUserId(), Collections.emptyList()));
+            }
+        }
     }
 
     private boolean isActiveStaffMapping(UserDepartment ud) {

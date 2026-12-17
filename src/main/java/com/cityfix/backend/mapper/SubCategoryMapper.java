@@ -13,12 +13,14 @@ import java.util.List;
 public interface SubCategoryMapper {
     @Mapping(target = "categoryId", source = "category.categoryId")
     @Mapping(target = "isActive", source = "active")
+    @Mapping(target = "defaultLevel", expression = "java(subCategory.getDefaultLevel() != null ? subCategory.getDefaultLevel() : com.cityfix.backend.model.enums.ManagementLevel.WARD)")
     SubCategoryResponse toResponse(SubCategory subCategory);
     
     @Mapping(target = "category", ignore = true)
     @Mapping(target = "subCategoryId", ignore = true)
     @Mapping(target = "sla", ignore = true)
     @Mapping(target = "isActive", source = "isActive")
+    @Mapping(target = "defaultLevel", expression = "java(request.getDefaultLevel() != null ? request.getDefaultLevel() : com.cityfix.backend.model.enums.ManagementLevel.WARD)")
     SubCategory toEntity(SubCategoryRequest request);
 
     @Mapping(target = "category", ignore = true)

@@ -51,6 +51,7 @@ public class StaffTicketServiceImpl implements StaffTicketService {
     private final com.cityfix.backend.service.NotificationService notificationService;
     private final com.cityfix.backend.service.TicketWorkflowEngine ticketWorkflowEngine;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
+    private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
 
     private static final Map<TicketStatus, Set<TicketStatus>> ALLOWED_TRANSITIONS = Map.of(
             TicketStatus.ASSIGNED, Set.of(TicketStatus.IN_PROGRESS, TicketStatus.REJECTED),
@@ -227,6 +228,10 @@ public class StaffTicketServiceImpl implements StaffTicketService {
                 targetStep.setUpdatedAt(LocalDateTime.now());
                 ticketStepRepository.save(targetStep);
 
+                if (staffAvailabilitySyncService != null && targetStep.getAssignee() != null) {
+                    staffAvailabilitySyncService.markBusy(targetStep.getAssignee().getUserId());
+                }
+
                 if (ticket.getStatus() != TicketStatus.IN_PROGRESS) {
                     ticket.setStatus(TicketStatus.IN_PROGRESS);
                     ticket = ticketRepository.save(ticket);
@@ -248,6 +253,10 @@ public class StaffTicketServiceImpl implements StaffTicketService {
                 targetStep.setCompletedAt(LocalDateTime.now());
                 targetStep.setUpdatedAt(LocalDateTime.now());
                 ticketStepRepository.save(targetStep);
+
+                if (staffAvailabilitySyncService != null && targetStep.getAssignee() != null) {
+                    staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(targetStep.getAssignee().getUserId());
+                }
 
                 String note = (request != null && request.getNote() != null) ? request.getNote() : "Hủy bước";
                 TicketHistory history = ticketHistoryMapper.toTicketHistory(
@@ -316,6 +325,9 @@ public class StaffTicketServiceImpl implements StaffTicketService {
                 }
                 step.setUpdatedAt(LocalDateTime.now());
                 ticketStepRepository.save(step);
+                if (staffAvailabilitySyncService != null && step.getAssignee() != null) {
+                    staffAvailabilitySyncService.markBusy(step.getAssignee().getUserId());
+                }
                 notificationService.notifyStepStarted(step, currentUser);
             }
 
@@ -351,6 +363,9 @@ public class StaffTicketServiceImpl implements StaffTicketService {
                     s.setCompletedAt(LocalDateTime.now());
                     s.setUpdatedAt(LocalDateTime.now());
                     ticketStepRepository.save(s);
+                    if (staffAvailabilitySyncService != null && s.getAssignee() != null) {
+                        staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(s.getAssignee().getUserId());
+                    }
                 }
             }
 

@@ -15,9 +15,11 @@ import com.cityfix.backend.model.entity.RoutingRule;
 import com.cityfix.backend.model.entity.SubCategory;
 import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.entity.UserDepartment;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.UserStatus;
 import com.cityfix.backend.repository.DepartmentRepository;
 import com.cityfix.backend.repository.RoutingRuleRepository;
+import com.cityfix.backend.repository.StaffSpecialtyRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
 import com.cityfix.backend.repository.UserDepartmentRepository;
 import com.cityfix.backend.repository.UserRepository;
@@ -65,6 +67,9 @@ class DepartmentServiceTest {
 
     @Mock
     private RoutingRuleRepository routingRuleRepository;
+
+    @Mock
+    private StaffSpecialtyRepository staffSpecialtyRepository;
 
     @InjectMocks
     private DepartmentServiceImpl departmentService;
@@ -863,5 +868,93 @@ class DepartmentServiceTest {
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_REQUEST);
+    }
+
+    @Test
+    @DisplayName("assignUsersToDepartment_thirdPartyAlreadyHasActiveStaff_throwsConflict")
+    void assignUsersToDepartment_thirdPartyAlreadyHasActiveStaff_throwsConflict() {
+        UUID deptId = UUID.randomUUID();
+        UUID staffId2 = UUID.randomUUID();
+        Department thirdPartyDept = Department.builder()
+                .departmentId(deptId)
+                .name("Điện lực TP")
+                .managementLevel(ManagementLevel.THIRD_PARTY)
+                .build();
+        User activeStaff2 = User.builder()
+                .userId(staffId2)
+                .role(new Role(UUID.randomUUID(), "STAFF"))
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(departmentRepository.findByDepartmentIdAndIsDeletedFalse(deptId)).thenReturn(Optional.of(thirdPartyDept));
+        when(userRepository.findById(staffId2)).thenReturn(Optional.of(activeStaff2));
+        when(userDepartmentRepository.existsByUserUserIdAndDepartmentDepartmentId(staffId2, deptId)).thenReturn(false);
+        when(userDepartmentRepository.countActiveStaffByDepartmentId(deptId)).thenReturn(1L);
+
+        AssignDepartmentUsersRequest req = new AssignDepartmentUsersRequest(List.of(staffId2));
+
+        assertThatThrownBy(() -> departmentService.assignUsersToDepartment(deptId, req))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.THIRD_PARTY_SINGLE_STAFF_LIMIT);
+
+        verify(userDepartmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("assignUsersToDepartment_thirdPartyAllowsBlockedStaffOrManager_andSingleActiveStaff")
+    void assignUsersToDepartment_thirdPartyAllowsBlockedStaffOrManager_andSingleActiveStaff() {
+        UUID deptId = UUID.randomUUID();
+        UUID staffId = UUID.randomUUID();
+        UUID managerId = UUID.randomUUID();
+        Department thirdPartyDept = Department.builder()
+                .departmentId(deptId)
+                .name("Điện lực TP")
+                .managementLevel(ManagementLevel.THIRD_PARTY)
+                .build();
+        User activeStaff = User.builder()
+                .userId(staffId)
+                .role(new Role(UUID.randomUUID(), "STAFF"))
+                .status(UserStatus.ACTIVE)
+                .build();
+        User manager = User.builder()
+                .userId(managerId)
+                .role(new Role(UUID.randomUUID(), "MANAGER"))
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(departmentRepository.findByDepartmentIdAndIsDeletedFalse(deptId)).thenReturn(Optional.of(thirdPartyDept));
+        when(userRepository.findById(staffId)).thenReturn(Optional.of(activeStaff));
+        when(userRepository.findById(managerId)).thenReturn(Optional.of(manager));
+        when(userDepartmentRepository.existsByUserUserIdAndDepartmentDepartmentId(any(), eq(deptId))).thenReturn(false);
+        when(userDepartmentRepository.countActiveStaffByDepartmentId(deptId)).thenReturn(0L);
+        when(userDepartmentRepository.findDepartmentUsersWithRole(deptId)).thenReturn(List.of());
+
+        departmentService.assignUsersToDepartment(deptId, new AssignDepartmentUsersRequest(List.of(staffId, managerId)));
+
+        verify(userDepartmentRepository, times(2)).save(any(UserDepartment.class));
+    }
+
+    @Test
+    @DisplayName("updateDepartment_changeToThirdPartyWithMultipleActiveStaff_throwsConflict")
+    void updateDepartment_changeToThirdPartyWithMultipleActiveStaff_throwsConflict() {
+        UUID deptId = UUID.randomUUID();
+        Department wardDept = Department.builder()
+                .departmentId(deptId)
+                .name("Phường 1")
+                .managementLevel(ManagementLevel.WARD)
+                .build();
+        UpdateDepartmentRequest req = new UpdateDepartmentRequest(
+                "Phường 1", "p1@cityfix.vn", "0901234567", true, null, ManagementLevel.THIRD_PARTY);
+
+        when(departmentRepository.findById(deptId)).thenReturn(Optional.of(wardDept));
+        when(userDepartmentRepository.countActiveStaffByDepartmentId(deptId)).thenReturn(2L);
+
+        assertThatThrownBy(() -> departmentService.updateDepartment(deptId, req))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.THIRD_PARTY_SINGLE_STAFF_LIMIT);
+
+        verify(departmentRepository, never()).save(any());
     }
 }

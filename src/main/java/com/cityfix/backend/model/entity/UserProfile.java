@@ -2,6 +2,7 @@ package com.cityfix.backend.model.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.locationtech.jts.geom.Point;
 
 import java.util.UUID;
 
@@ -32,4 +33,15 @@ public class UserProfile {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "role_id", nullable = false)
     private Role role;
+
+    @Builder.Default
+    @Column(name = "is_available", nullable = false)
+    private Boolean isAvailable = true;
+
+    @Column(name = "last_login_location", columnDefinition = "geometry(Point,4326)")
+    private Point lastLoginLocation;
+
+    @Builder.Default
+    @Column(name = "completed_tasks_count", nullable = false)
+    private Integer completedTasksCount = 0;
 }

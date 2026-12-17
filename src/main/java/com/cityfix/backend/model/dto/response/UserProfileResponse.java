@@ -24,4 +24,8 @@ public class UserProfileResponse {
     private String address;
     private String province;
     private String ward;
+    private Boolean isAvailable;
+    private Integer completedTasksCount;
+    private Double lastLoginLatitude;
+    private Double lastLoginLongitude;
 }

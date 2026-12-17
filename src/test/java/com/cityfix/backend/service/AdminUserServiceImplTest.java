@@ -1,16 +1,22 @@
 package com.cityfix.backend.service;
 
 import com.cityfix.backend.exception.AppException;
+import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.model.dto.request.AdminUserRequest;
 import com.cityfix.backend.model.dto.response.AdminUserResponse;
 import com.cityfix.backend.model.dto.response.AdminUserResponse.DepartmentSummaryResponse;
 import com.cityfix.backend.model.entity.Department;
 import com.cityfix.backend.model.entity.Role;
+import com.cityfix.backend.model.entity.Specialty;
+import com.cityfix.backend.model.entity.StaffSpecialty;
 import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.entity.UserDepartment;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.UserStatus;
 import com.cityfix.backend.repository.DepartmentRepository;
 import com.cityfix.backend.repository.RoleRepository;
+import com.cityfix.backend.repository.SpecialtyRepository;
+import com.cityfix.backend.repository.StaffSpecialtyRepository;
 import com.cityfix.backend.repository.UserDepartmentRepository;
 import com.cityfix.backend.repository.UserRepository;
 import com.cityfix.backend.service.TokenService;
@@ -48,6 +54,12 @@ class AdminUserServiceImplTest {
 
     @Mock
     private UserDepartmentRepository userDepartmentRepository;
+
+    @Mock
+    private SpecialtyRepository specialtyRepository;
+
+    @Mock
+    private StaffSpecialtyRepository staffSpecialtyRepository;
     
     @Mock
     private PasswordEncoder passwordEncoder;
@@ -667,5 +679,135 @@ class AdminUserServiceImplTest {
         assertThat(response.getEmail()).isEqualTo("vanc@gmail.com");
         assertThat(saved.getPasswordHash()).isNotEqualTo(rawPassword);
         assertThat(realEncoder.matches(rawPassword, saved.getPasswordHash())).isTrue();
+    }
+
+    @Test
+    @DisplayName("createUser_activeStaffInThirdPartyWithExistingActiveStaff_throwsConflict")
+    void createUser_activeStaffInThirdPartyWithExistingActiveStaff_throwsConflict() {
+        UUID staffRoleId = UUID.randomUUID();
+        UUID deptId = UUID.randomUUID();
+        Role staffRole = new Role(staffRoleId, "STAFF");
+        Department thirdPartyDept = Department.builder()
+                .departmentId(deptId)
+                .name("Cấp nước TP")
+                .managementLevel(ManagementLevel.THIRD_PARTY)
+                .build();
+
+        AdminUserRequest req = AdminUserRequest.builder()
+                .roleId(staffRoleId)
+                .email("staff2@water.vn")
+                .phoneNumber("0902223334")
+                .password("Password@123")
+                .fullName("Staff 2")
+                .province("TP.HCM")
+                .ward("Phường 1")
+                .address("123 ABC")
+                .departmentId(deptId)
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(roleRepository.findById(staffRoleId)).thenReturn(Optional.of(staffRole));
+        when(userRepository.findByEmailAndIsDeletedFalse("staff2@water.vn")).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber("0902223334")).thenReturn(Optional.empty());
+        when(departmentRepository.findAllById(any())).thenReturn(List.of(thirdPartyDept));
+        when(userDepartmentRepository.countActiveStaffByDepartmentId(deptId)).thenReturn(1L);
+
+        assertThatThrownBy(() -> adminUserService.createUser(req))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.THIRD_PARTY_SINGLE_STAFF_LIMIT);
+
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateUser_unblockStaffInThirdPartyWithExistingActiveStaff_throwsConflict")
+    void updateUser_unblockStaffInThirdPartyWithExistingActiveStaff_throwsConflict() {
+        UUID staffRoleId = UUID.randomUUID();
+        UUID deptId = UUID.randomUUID();
+        Role staffRole = new Role(staffRoleId, "STAFF");
+        Department thirdPartyDept = Department.builder()
+                .departmentId(deptId)
+                .name("Viễn thông TP")
+                .managementLevel(ManagementLevel.THIRD_PARTY)
+                .build();
+
+        User blockedStaff = User.builder()
+                .userId(userId)
+                .email("blocked@tel.vn")
+                .phoneNumber("0901234567")
+                .fullName("Blocked Staff")
+                .province("TP.HCM")
+                .ward("Phường 1")
+                .address("123 ABC")
+                .role(staffRole)
+                .department(thirdPartyDept)
+                .status(UserStatus.BLOCKED)
+                .build();
+
+        AdminUserRequest unblockReq = AdminUserRequest.builder()
+                .roleId(staffRoleId)
+                .email("blocked@tel.vn")
+                .phoneNumber("0901234567")
+                .fullName("Blocked Staff")
+                .province("TP.HCM")
+                .ward("Phường 1")
+                .address("123 ABC")
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(userRepository.findByUserIdAndIsDeletedFalse(userId)).thenReturn(Optional.of(blockedStaff));
+        when(roleRepository.findById(staffRoleId)).thenReturn(Optional.of(staffRole));
+        when(userRepository.findByEmailAndIsDeletedFalse("blocked@tel.vn")).thenReturn(Optional.of(blockedStaff));
+        when(userRepository.findByPhoneNumber("0901234567")).thenReturn(Optional.of(blockedStaff));
+        when(userDepartmentRepository.countActiveStaffByDepartmentIdExcludingUser(deptId, userId)).thenReturn(1L);
+
+        assertThatThrownBy(() -> adminUserService.updateUser(userId, unblockReq))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.THIRD_PARTY_SINGLE_STAFF_LIMIT);
+
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createUser_staffWithSpecialtyIds_savesStaffSpecialties")
+    void createUser_staffWithSpecialtyIds_savesStaffSpecialties() {
+        UUID staffRoleId = UUID.randomUUID();
+        UUID specialtyId = UUID.randomUUID();
+        Role staffRole = new Role(staffRoleId, "STAFF");
+        Specialty specialty = Specialty.builder().specialtyId(specialtyId).name("Cây xanh").isActive(true).build();
+
+        AdminUserRequest req = AdminUserRequest.builder()
+                .roleId(staffRoleId)
+                .email("team1@cityfix.vn")
+                .phoneNumber("0908889990")
+                .password("Password@123")
+                .fullName("Đội 1")
+                .province("TP.HCM")
+                .ward("Phường 1")
+                .address("123 ABC")
+                .specialtyIds(List.of(specialtyId))
+                .status(UserStatus.ACTIVE)
+                .build();
+
+        when(roleRepository.findById(staffRoleId)).thenReturn(Optional.of(staffRole));
+        when(userRepository.findByEmailAndIsDeletedFalse("team1@cityfix.vn")).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber("0908889990")).thenReturn(Optional.empty());
+        when(specialtyRepository.findBySpecialtyIdInAndIsDeletedFalse(any())).thenReturn(List.of(specialty));
+        when(passwordEncoder.encode("Password@123")).thenReturn("encoded");
+        when(userRepository.save(any(User.class))).thenAnswer(inv -> {
+            User u = inv.getArgument(0);
+            u.setUserId(userId);
+            return u;
+        });
+        when(userDepartmentRepository.findDepartmentsByUserId(userId)).thenReturn(List.of());
+        when(staffSpecialtyRepository.findActiveSpecialtiesByStaffId(userId)).thenReturn(List.of(specialty));
+
+        AdminUserResponse res = adminUserService.createUser(req);
+
+        assertThat(res.getSpecialties()).hasSize(1);
+        assertThat(res.getSpecialties().get(0).getSpecialtyId()).isEqualTo(specialtyId);
+        verify(staffSpecialtyRepository).save(any(StaffSpecialty.class));
     }
 }

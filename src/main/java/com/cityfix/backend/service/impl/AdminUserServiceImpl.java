@@ -4,13 +4,19 @@ import com.cityfix.backend.exception.AppException;
 import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.model.dto.request.AdminUserRequest;
 import com.cityfix.backend.model.dto.response.AdminUserResponse;
+import com.cityfix.backend.model.dto.response.SpecialtyResponse;
 import com.cityfix.backend.model.entity.Department;
 import com.cityfix.backend.model.entity.Role;
+import com.cityfix.backend.model.entity.Specialty;
+import com.cityfix.backend.model.entity.StaffSpecialty;
 import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.entity.UserDepartment;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.UserStatus;
 import com.cityfix.backend.repository.DepartmentRepository;
 import com.cityfix.backend.repository.RoleRepository;
+import com.cityfix.backend.repository.SpecialtyRepository;
+import com.cityfix.backend.repository.StaffSpecialtyRepository;
 import com.cityfix.backend.repository.UserDepartmentRepository;
 import com.cityfix.backend.repository.UserRepository;
 import com.cityfix.backend.service.AdminUserService;
@@ -33,6 +39,8 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final RoleRepository roleRepository;
     private final DepartmentRepository departmentRepository;
     private final UserDepartmentRepository userDepartmentRepository;
+    private final SpecialtyRepository specialtyRepository;
+    private final StaffSpecialtyRepository staffSpecialtyRepository;
     private final PasswordEncoder passwordEncoder;
     private final TokenService tokenService;
 
@@ -62,8 +70,15 @@ public class AdminUserServiceImpl implements AdminUserService {
             }
         }
 
+        Map<UUID, List<SpecialtyResponse>> specialtiesByUserId = loadSpecialtiesByStaffIds(userIds);
+
         return users.stream()
-                .map(u -> mapToResponse(u, deptsByUserId.getOrDefault(u.getUserId(), Collections.emptyList()), false))
+                .map(u -> mapToResponse(
+                        u,
+                        deptsByUserId.getOrDefault(u.getUserId(), Collections.emptyList()),
+                        specialtiesByUserId.getOrDefault(u.getUserId(), Collections.emptyList()),
+                        false
+                ))
                 .collect(Collectors.toList());
     }
 
@@ -88,6 +103,15 @@ public class AdminUserServiceImpl implements AdminUserService {
         });
 
         List<Department> departments = resolveDepartments(request.getDepartmentId(), request.getDepartmentIds());
+        UserStatus targetStatus = request.getStatus() != null ? request.getStatus() : UserStatus.ACTIVE;
+
+        if (isStaff(role) && targetStatus == UserStatus.ACTIVE) {
+            validateThirdPartySingleActiveStaff(departments, null);
+        }
+
+        List<Specialty> resolvedSpecialties = (isStaff(role) && request.getSpecialtyIds() != null)
+                ? resolveActiveSpecialties(request.getSpecialtyIds())
+                : Collections.emptyList();
 
         if (request.getPassword() == null || request.getPassword().isBlank()) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Password is required for creating a new user");
@@ -105,7 +129,8 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .ward(request.getWard())
                 .address(request.getAddress())
                 .role(role)
-                .status(request.getStatus() != null ? request.getStatus() : UserStatus.ACTIVE)
+                .isAvailable(request.getIsAvailable() != null ? request.getIsAvailable() : Boolean.TRUE)
+                .status(targetStatus)
                 .build();
 
         User savedUser = userRepository.save(user);
@@ -118,6 +143,15 @@ public class AdminUserServiceImpl implements AdminUserService {
                         .department(dept)
                         .build();
                 userDepartmentRepository.save(ud);
+            }
+        }
+
+        if (isStaff(role) && !resolvedSpecialties.isEmpty() && staffSpecialtyRepository != null) {
+            for (Specialty sp : resolvedSpecialties) {
+                staffSpecialtyRepository.save(StaffSpecialty.builder()
+                        .staff(savedUser)
+                        .specialty(sp)
+                        .build());
             }
         }
 
@@ -176,6 +210,8 @@ public class AdminUserServiceImpl implements AdminUserService {
         user.setRole(newRole);
 
         // Xử lý đồng bộ phòng ban N-N trực tiếp trên managed collection để tương thích CascadeType.ALL + orphanRemoval
+        UserStatus targetStatus = request.getStatus() != null ? request.getStatus() : user.getStatus();
+        List<Department> effectiveDepartments = Collections.emptyList();
         if (!isStaffOrManager(newRole)) {
             // Nếu đổi role sang RESIDENT, gỡ bỏ toàn bộ liên kết phòng ban
             if (user.getUserDepartments() != null) {
@@ -184,13 +220,41 @@ public class AdminUserServiceImpl implements AdminUserService {
         } else {
             boolean hasDeptInput = request.getDepartmentIds() != null || request.getDepartmentId() != null;
             if (hasDeptInput) {
-                List<Department> departments = resolveDepartments(request.getDepartmentId(), request.getDepartmentIds());
-                syncUserDepartments(user, departments);
+                effectiveDepartments = resolveDepartments(request.getDepartmentId(), request.getDepartmentIds());
+            } else {
+                effectiveDepartments = extractActiveDepartments(user);
+                if (effectiveDepartments.isEmpty() && userDepartmentRepository != null) {
+                    List<Department> fromDb = userDepartmentRepository.findDepartmentsByUserId(id);
+                    if (fromDb != null) {
+                        effectiveDepartments = fromDb;
+                    }
+                }
             }
+
+            if (isStaff(newRole) && targetStatus == UserStatus.ACTIVE) {
+                validateThirdPartySingleActiveStaff(effectiveDepartments, id);
+            }
+
+            if (hasDeptInput) {
+                syncUserDepartments(user, effectiveDepartments);
+            }
+        }
+
+        if (request.getIsAvailable() != null) {
+            user.setIsAvailable(request.getIsAvailable());
         }
 
         if (request.getStatus() != null) {
             user.setStatus(request.getStatus());
+        }
+
+        List<Specialty> targetSpecialties = null;
+        if (!isStaff(newRole)) {
+            if (staffSpecialtyRepository != null) {
+                staffSpecialtyRepository.deleteByStaffUserId(id);
+            }
+        } else if (request.getSpecialtyIds() != null) {
+            targetSpecialties = resolveActiveSpecialties(request.getSpecialtyIds());
         }
 
         if (passwordChanged) {
@@ -202,11 +266,25 @@ public class AdminUserServiceImpl implements AdminUserService {
 
         User updatedUser = userRepository.save(user);
 
+        if (isStaff(newRole) && targetSpecialties != null && staffSpecialtyRepository != null) {
+            staffSpecialtyRepository.deleteByStaffUserId(updatedUser.getUserId());
+            for (Specialty sp : targetSpecialties) {
+                staffSpecialtyRepository.save(StaffSpecialty.builder()
+                        .staff(updatedUser)
+                        .specialty(sp)
+                        .build());
+            }
+        }
+
         if ((emailChanged || passwordChanged || roleChanged || blockedNow) && tokenService != null) {
             tokenService.revokeAllRefreshTokens(user.getUserId());
         }
 
-        return mapToResponse(updatedUser, extractActiveDepartments(updatedUser), false);
+        List<SpecialtyResponse> specialtyResponses = targetSpecialties != null
+                ? toSpecialtyResponses(targetSpecialties)
+                : loadSpecialtiesForStaff(updatedUser.getUserId());
+
+        return mapToResponse(updatedUser, extractActiveDepartments(updatedUser), specialtyResponses, false);
     }
 
     @Override
@@ -222,6 +300,9 @@ public class AdminUserServiceImpl implements AdminUserService {
         // Xóa liên kết user_department thông qua managed collection (orphanRemoval = true)
         if (user.getUserDepartments() != null) {
             user.getUserDepartments().clear();
+        }
+        if (staffSpecialtyRepository != null) {
+            staffSpecialtyRepository.deleteByStaffUserId(id);
         }
 
         user.setDeleted(true);
@@ -259,10 +340,95 @@ public class AdminUserServiceImpl implements AdminUserService {
         return departments;
     }
 
+    private boolean isStaff(Role role) {
+        if (role == null || role.getRoleName() == null) return false;
+        String r = role.getRoleName().toUpperCase();
+        return "STAFF".equals(r) || "ROLE_STAFF".equals(r);
+    }
+
     private boolean isStaffOrManager(Role role) {
         if (role == null || role.getRoleName() == null) return false;
         String r = role.getRoleName().toUpperCase();
         return "STAFF".equals(r) || "ROLE_STAFF".equals(r) || "MANAGER".equals(r) || "ROLE_MANAGER".equals(r);
+    }
+
+    private void validateThirdPartySingleActiveStaff(List<Department> departments, UUID excludeUserId) {
+        if (departments == null || departments.isEmpty() || userDepartmentRepository == null) {
+            return;
+        }
+        for (Department dept : departments) {
+            if (dept != null && dept.getDepartmentId() != null && dept.getManagementLevel() == ManagementLevel.THIRD_PARTY) {
+                long existingActiveStaff = excludeUserId == null
+                        ? userDepartmentRepository.countActiveStaffByDepartmentId(dept.getDepartmentId())
+                        : userDepartmentRepository.countActiveStaffByDepartmentIdExcludingUser(dept.getDepartmentId(), excludeUserId);
+                if (existingActiveStaff >= 1) {
+                    throw new AppException(ErrorCode.THIRD_PARTY_SINGLE_STAFF_LIMIT);
+                }
+            }
+        }
+    }
+
+    private List<Specialty> resolveActiveSpecialties(List<UUID> specialtyIds) {
+        if (specialtyIds == null || specialtyIds.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<UUID> distinctIds = new LinkedHashSet<>(specialtyIds);
+        if (specialtyRepository == null) {
+            throw new AppException(ErrorCode.SPECIALTY_NOT_FOUND);
+        }
+        List<Specialty> found = specialtyRepository.findBySpecialtyIdInAndIsDeletedFalse(distinctIds).stream()
+                .filter(sp -> sp != null && sp.isActive() && !sp.isDeleted())
+                .toList();
+        if (found.size() != distinctIds.size()) {
+            throw new AppException(ErrorCode.SPECIALTY_NOT_FOUND);
+        }
+        return found;
+    }
+
+    private List<SpecialtyResponse> loadSpecialtiesForStaff(UUID userId) {
+        if (userId == null || staffSpecialtyRepository == null) {
+            return Collections.emptyList();
+        }
+        List<Specialty> specialties = staffSpecialtyRepository.findActiveSpecialtiesByStaffId(userId);
+        return toSpecialtyResponses(specialties);
+    }
+
+    private Map<UUID, List<SpecialtyResponse>> loadSpecialtiesByStaffIds(List<UUID> userIds) {
+        Map<UUID, List<SpecialtyResponse>> result = new HashMap<>();
+        if (userIds == null || userIds.isEmpty() || staffSpecialtyRepository == null) {
+            return result;
+        }
+        List<StaffSpecialty> mappings = staffSpecialtyRepository.findActiveMappingsWithSpecialtyByStaffIdIn(userIds);
+        if (mappings != null) {
+            for (StaffSpecialty ss : mappings) {
+                if (ss != null && ss.getStaff() != null && ss.getStaff().getUserId() != null && ss.getSpecialty() != null) {
+                    Specialty sp = ss.getSpecialty();
+                    result.computeIfAbsent(ss.getStaff().getUserId(), k -> new ArrayList<>())
+                            .add(SpecialtyResponse.builder()
+                                    .specialtyId(sp.getSpecialtyId())
+                                    .name(sp.getName())
+                                    .description(sp.getDescription())
+                                    .isActive(sp.isActive())
+                                    .build());
+                }
+            }
+        }
+        return result;
+    }
+
+    private List<SpecialtyResponse> toSpecialtyResponses(List<Specialty> specialties) {
+        if (specialties == null || specialties.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return specialties.stream()
+                .filter(Objects::nonNull)
+                .map(sp -> SpecialtyResponse.builder()
+                        .specialtyId(sp.getSpecialtyId())
+                        .name(sp.getName())
+                        .description(sp.getDescription())
+                        .isActive(sp.isActive())
+                        .build())
+                .collect(Collectors.toList());
     }
 
     private void syncUserDepartments(User user, List<Department> targetDepartments) {
@@ -310,10 +476,11 @@ public class AdminUserServiceImpl implements AdminUserService {
 
     private AdminUserResponse mapToResponse(User user) {
         List<Department> userDepts = userDepartmentRepository.findDepartmentsByUserId(user.getUserId());
-        return mapToResponse(user, userDepts, false);
+        List<SpecialtyResponse> specialties = loadSpecialtiesForStaff(user.getUserId());
+        return mapToResponse(user, userDepts, specialties, false);
     }
 
-    private AdminUserResponse mapToResponse(User user, List<Department> preloadedDepts, boolean allowLazyFallback) {
+    private AdminUserResponse mapToResponse(User user, List<Department> preloadedDepts, List<SpecialtyResponse> specialties, boolean allowLazyFallback) {
         List<Department> userDepts = preloadedDepts;
         if (allowLazyFallback && (userDepts == null || userDepts.isEmpty()) && user.getUserDepartments() != null) {
             try {
@@ -335,6 +502,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .map(d -> AdminUserResponse.DepartmentSummaryResponse.builder()
                         .departmentId(d.getDepartmentId())
                         .departmentName(d.getName())
+                        .managementLevel(d.getManagementLevel() != null ? d.getManagementLevel() : ManagementLevel.WARD)
                         .build())
                 .collect(Collectors.toList());
 
@@ -350,6 +518,9 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .roleId(user.getRole() != null ? user.getRole().getRoleId() : null)
                 .departmentId(primaryDepartmentId)
                 .departments(deptSummaries)
+                .isAvailable(user.getIsAvailable())
+                .completedTasksCount(user.getCompletedTasksCount())
+                .specialties(specialties != null ? specialties : Collections.emptyList())
                 .status(user.getStatus())
                 .createdAt(user.getCreatedAt())
                 .updatedAt(user.getUpdatedAt())

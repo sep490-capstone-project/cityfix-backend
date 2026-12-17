@@ -23,6 +23,10 @@ public class Step extends BaseEntity {
     @JoinColumn(name = "sub_category_id", nullable = false)
     private SubCategory subCategory;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "required_specialty_id")
+    private Specialty requiredSpecialty;
+
     @Column(name = "step_name", nullable = false)
     private String stepName;
 

@@ -30,6 +30,10 @@ import com.cityfix.backend.service.OtpService;
 import com.cityfix.backend.service.TokenService;
 import com.cityfix.backend.service.UserService;
 import com.cityfix.backend.util.GeoUtils;
+import org.locationtech.jts.geom.Coordinate;
+import org.locationtech.jts.geom.GeometryFactory;
+import org.locationtech.jts.geom.Point;
+import org.locationtech.jts.geom.PrecisionModel;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Locale;
@@ -50,6 +54,8 @@ import com.cityfix.backend.util.SecurityUtils;
 @Service
 @RequiredArgsConstructor
 public class UserServiceImpl implements UserService {
+
+    private static final GeometryFactory GEOMETRY_FACTORY = new GeometryFactory(new PrecisionModel(), 4326);
 
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
@@ -219,6 +225,8 @@ public class UserServiceImpl implements UserService {
             loginAttemptService.resetAttempts(normalizedEmail);
         }
 
+        updateStaffLoginLocationIfPresent(user, request.getLatitude(), request.getLongitude());
+
         String accessToken = tokenService.generateAccessToken(user);
         String refreshToken = tokenService.generateRefreshToken(user);
         return LoginResponse.builder()
@@ -242,6 +250,8 @@ public class UserServiceImpl implements UserService {
         if (user.getStatus() == com.cityfix.backend.model.enums.UserStatus.BLOCKED) {
             throw new AppException(ErrorCode.ACCOUNT_BANNED);
         }
+
+        updateStaffLoginLocationIfPresent(user, request.getLatitude(), request.getLongitude());
 
         String accessToken = tokenService.generateAccessToken(user);
         String refreshToken = tokenService.generateRefreshToken(user);
@@ -454,6 +464,23 @@ public class UserServiceImpl implements UserService {
                 .updatedAt(now)
                 .updated(true)
                 .build();
+    }
+
+    private void updateStaffLoginLocationIfPresent(User user, Double latitude, Double longitude) {
+        if (user == null || latitude == null || longitude == null) {
+            return;
+        }
+        if (user.getRole() == null || user.getRole().getRoleName() == null) {
+            return;
+        }
+        String roleName = user.getRole().getRoleName().trim().toUpperCase(Locale.ROOT);
+        if (!"STAFF".equals(roleName) && !"ROLE_STAFF".equals(roleName)) {
+            return;
+        }
+        Point point = GEOMETRY_FACTORY.createPoint(new Coordinate(longitude, latitude));
+        point.setSRID(4326);
+        user.setLastLoginLocation(point);
+        userRepository.save(user);
     }
 
     private String normalizeEmail(String rawEmail) {
