@@ -28,6 +28,7 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.Collections;
@@ -80,6 +81,7 @@ class StaffManagementServiceImplTest {
 
     @BeforeEach
     void setUp() {
+        SecurityContextHolder.clearContext();
         adminId = UUID.randomUUID();
         managerId = UUID.randomUUID();
         staffId = UUID.randomUUID();
@@ -125,9 +127,11 @@ class StaffManagementServiceImplTest {
     }
 
     private void mockAuthenticatedEmail(String email) {
-        SecurityContextHolder.getContext().setAuthentication(
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(
                 new UsernamePasswordAuthenticationToken(email, null, Collections.emptyList())
         );
+        SecurityContextHolder.setContext(context);
     }
 
     @Test
