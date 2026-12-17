@@ -19,6 +19,7 @@ public interface StaffSpecialtyRepository extends JpaRepository<StaffSpecialty, 
         SELECT ss.specialty FROM StaffSpecialty ss
         WHERE ss.staff.userId = :staffId
           AND ss.specialty.isDeleted = false
+          AND ss.specialty.isActive = true
         ORDER BY ss.specialty.name ASC
         """)
     List<Specialty> findActiveSpecialtiesByStaffId(@Param("staffId") UUID staffId);
@@ -28,6 +29,7 @@ public interface StaffSpecialtyRepository extends JpaRepository<StaffSpecialty, 
         JOIN FETCH ss.specialty sp
         WHERE ss.staff.userId IN :staffIds
           AND sp.isDeleted = false
+          AND sp.isActive = true
         ORDER BY sp.name ASC
         """)
     List<StaffSpecialty> findActiveMappingsWithSpecialtyByStaffIdIn(@Param("staffIds") Collection<UUID> staffIds);

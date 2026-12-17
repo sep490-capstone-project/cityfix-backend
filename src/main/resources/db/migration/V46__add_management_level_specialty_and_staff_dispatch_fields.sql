@@ -7,6 +7,10 @@ ALTER TABLE "department"
 CREATE INDEX IF NOT EXISTS idx_department_management_level
     ON "department"(management_level);
 
+CREATE UNIQUE INDEX IF NOT EXISTS uk_department_name_active
+    ON "department"(LOWER(TRIM(name)))
+    WHERE is_deleted = FALSE;
+
 ALTER TABLE "sub_category"
     ADD COLUMN IF NOT EXISTS default_level VARCHAR(20) NOT NULL DEFAULT 'WARD';
 

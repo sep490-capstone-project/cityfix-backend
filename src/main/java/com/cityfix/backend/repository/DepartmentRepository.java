@@ -16,9 +16,13 @@ public interface DepartmentRepository extends JpaRepository<Department, UUID> {
 
     boolean existsByNameAndIsDeletedFalse(String name);
 
+    boolean existsByNameIgnoreCaseAndIsDeletedFalse(String name);
+
     boolean existsByNameAndDepartmentIdNot(String name, UUID departmentId);
 
     boolean existsByNameAndDepartmentIdNotAndIsDeletedFalse(String name, UUID departmentId);
+
+    boolean existsByNameIgnoreCaseAndDepartmentIdNotAndIsDeletedFalse(String name, UUID departmentId);
 
     Optional<Department> findByNameAndIsDeletedFalse(String name);
 

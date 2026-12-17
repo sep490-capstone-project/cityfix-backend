@@ -401,7 +401,8 @@ public class AdminUserServiceImpl implements AdminUserService {
         List<StaffSpecialty> mappings = staffSpecialtyRepository.findActiveMappingsWithSpecialtyByStaffIdIn(userIds);
         if (mappings != null) {
             for (StaffSpecialty ss : mappings) {
-                if (ss != null && ss.getStaff() != null && ss.getStaff().getUserId() != null && ss.getSpecialty() != null) {
+                if (ss != null && ss.getStaff() != null && ss.getStaff().getUserId() != null
+                        && ss.getSpecialty() != null && ss.getSpecialty().isActive() && !ss.getSpecialty().isDeleted()) {
                     Specialty sp = ss.getSpecialty();
                     result.computeIfAbsent(ss.getStaff().getUserId(), k -> new ArrayList<>())
                             .add(SpecialtyResponse.builder()
@@ -421,7 +422,7 @@ public class AdminUserServiceImpl implements AdminUserService {
             return Collections.emptyList();
         }
         return specialties.stream()
-                .filter(Objects::nonNull)
+                .filter(sp -> sp != null && sp.isActive() && !sp.isDeleted())
                 .map(sp -> SpecialtyResponse.builder()
                         .specialtyId(sp.getSpecialtyId())
                         .name(sp.getName())

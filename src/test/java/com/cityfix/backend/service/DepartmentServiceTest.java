@@ -12,6 +12,8 @@ import com.cityfix.backend.model.entity.Category;
 import com.cityfix.backend.model.entity.Department;
 import com.cityfix.backend.model.entity.Role;
 import com.cityfix.backend.model.entity.RoutingRule;
+import com.cityfix.backend.model.entity.Specialty;
+import com.cityfix.backend.model.entity.StaffSpecialty;
 import com.cityfix.backend.model.entity.SubCategory;
 import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.entity.UserDepartment;
@@ -24,6 +26,8 @@ import com.cityfix.backend.repository.SubCategoryRepository;
 import com.cityfix.backend.repository.UserDepartmentRepository;
 import com.cityfix.backend.repository.UserRepository;
 import com.cityfix.backend.service.impl.DepartmentServiceImpl;
+import com.cityfix.backend.service.impl.ManagerDepartmentAccessValidator;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,10 +39,15 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.LocalDateTime;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -71,6 +80,9 @@ class DepartmentServiceTest {
     @Mock
     private StaffSpecialtyRepository staffSpecialtyRepository;
 
+    @Mock
+    private ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
+
     @InjectMocks
     private DepartmentServiceImpl departmentService;
 
@@ -82,6 +94,7 @@ class DepartmentServiceTest {
 
     @BeforeEach
     void setUp() {
+        SecurityContextHolder.clearContext();
         lenient().when(departmentMapper.toDepartmentUserResponse(any(UserDepartment.class)))
                 .thenAnswer(inv -> {
                     UserDepartment ud = inv.getArgument(0);
@@ -132,10 +145,21 @@ class DepartmentServiceTest {
         );
     }
 
+    @AfterEach
+    void tearDown() {
+        SecurityContextHolder.clearContext();
+    }
+
+    private void authenticateAs(User user) {
+        SecurityContext context = SecurityContextHolder.createEmptyContext();
+        context.setAuthentication(new UsernamePasswordAuthenticationToken(user, null, Collections.emptyList()));
+        SecurityContextHolder.setContext(context);
+    }
+
     @Test
     @DisplayName("createDepartment_validData_returnsDepartmentResponse")
     void createDepartment_validData_returnsDepartmentResponse() {
-        when(departmentRepository.existsByNameAndIsDeletedFalse(createRequest.name())).thenReturn(false);
+        when(departmentRepository.existsByNameIgnoreCaseAndIsDeletedFalse(createRequest.name())).thenReturn(false);
         when(departmentMapper.toEntity(createRequest)).thenReturn(mockDepartment);
         when(departmentRepository.save(any(Department.class))).thenReturn(mockDepartment);
         when(departmentMapper.toResponse(mockDepartment)).thenReturn(mockResponse);
@@ -145,14 +169,14 @@ class DepartmentServiceTest {
         assertThat(result).isNotNull();
         assertThat(result.name()).isEqualTo(createRequest.name());
 
-        verify(departmentRepository, times(1)).existsByNameAndIsDeletedFalse(createRequest.name());
+        verify(departmentRepository, times(1)).existsByNameIgnoreCaseAndIsDeletedFalse(createRequest.name());
         verify(departmentRepository, times(1)).save(any(Department.class));
     }
 
     @Test
     @DisplayName("createDepartment_duplicateName_throwsDepartmentNameExistsException")
     void createDepartment_duplicateName_throwsDepartmentNameExistsException() {
-        when(departmentRepository.existsByNameAndIsDeletedFalse(createRequest.name())).thenReturn(true);
+        when(departmentRepository.existsByNameIgnoreCaseAndIsDeletedFalse(createRequest.name())).thenReturn(true);
 
         assertThatThrownBy(() -> departmentService.createDepartment(createRequest))
                 .isInstanceOf(AppException.class)
@@ -166,7 +190,7 @@ class DepartmentServiceTest {
     @DisplayName("updateDepartment_validData_returnsUpdatedDepartmentResponse")
     void updateDepartment_validData_returnsUpdatedDepartmentResponse() {
         when(departmentRepository.findById(departmentId)).thenReturn(Optional.of(mockDepartment));
-        when(departmentRepository.existsByNameAndDepartmentIdNotAndIsDeletedFalse(updateRequest.name(), departmentId)).thenReturn(false);
+        when(departmentRepository.existsByNameIgnoreCaseAndDepartmentIdNotAndIsDeletedFalse(updateRequest.name(), departmentId)).thenReturn(false);
         when(departmentRepository.save(mockDepartment)).thenReturn(mockDepartment);
         when(departmentMapper.toResponse(mockDepartment)).thenReturn(mockResponse);
 
@@ -194,7 +218,7 @@ class DepartmentServiceTest {
     @DisplayName("updateDepartment_duplicateName_throwsDepartmentNameExistsException")
     void updateDepartment_duplicateName_throwsDepartmentNameExistsException() {
         when(departmentRepository.findById(departmentId)).thenReturn(Optional.of(mockDepartment));
-        when(departmentRepository.existsByNameAndDepartmentIdNotAndIsDeletedFalse(updateRequest.name(), departmentId)).thenReturn(true);
+        when(departmentRepository.existsByNameIgnoreCaseAndDepartmentIdNotAndIsDeletedFalse(updateRequest.name(), departmentId)).thenReturn(true);
 
         assertThatThrownBy(() -> departmentService.updateDepartment(departmentId, updateRequest))
                 .isInstanceOf(AppException.class)
@@ -217,7 +241,7 @@ class DepartmentServiceTest {
         );
 
         when(departmentRepository.findById(departmentId)).thenReturn(Optional.of(mockDepartment));
-        when(departmentRepository.existsByNameAndDepartmentIdNotAndIsDeletedFalse(mockDepartment.getName(), departmentId)).thenReturn(false);
+        when(departmentRepository.existsByNameIgnoreCaseAndDepartmentIdNotAndIsDeletedFalse(mockDepartment.getName(), departmentId)).thenReturn(false);
         when(departmentRepository.save(mockDepartment)).thenReturn(mockDepartment);
         when(departmentMapper.toResponse(mockDepartment)).thenReturn(mockResponse);
 
@@ -226,7 +250,7 @@ class DepartmentServiceTest {
         assertThat(result).isNotNull();
         assertThat(mockDepartment.isDeleted()).isFalse();
         assertThat(mockDepartment.getDeletedAt()).isNull();
-        verify(departmentRepository).existsByNameAndDepartmentIdNotAndIsDeletedFalse(mockDepartment.getName(), departmentId);
+        verify(departmentRepository).existsByNameIgnoreCaseAndDepartmentIdNotAndIsDeletedFalse(mockDepartment.getName(), departmentId);
         verify(departmentRepository).save(mockDepartment);
     }
 
@@ -243,7 +267,7 @@ class DepartmentServiceTest {
         );
 
         when(departmentRepository.findById(departmentId)).thenReturn(Optional.of(mockDepartment));
-        when(departmentRepository.existsByNameAndDepartmentIdNotAndIsDeletedFalse(mockDepartment.getName(), departmentId)).thenReturn(true);
+        when(departmentRepository.existsByNameIgnoreCaseAndDepartmentIdNotAndIsDeletedFalse(mockDepartment.getName(), departmentId)).thenReturn(true);
 
         assertThatThrownBy(() -> departmentService.updateDepartment(departmentId, reactivateReq))
                 .isInstanceOf(AppException.class)
@@ -956,5 +980,147 @@ class DepartmentServiceTest {
                 .isEqualTo(ErrorCode.THIRD_PARTY_SINGLE_STAFF_LIMIT);
 
         verify(departmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createDepartment_normalizesExtraWhitespaceAndChecksCaseInsensitiveDuplicate")
+    void createDepartment_normalizesExtraWhitespaceAndChecksCaseInsensitiveDuplicate() {
+        CreateDepartmentRequest messyReq = new CreateDepartmentRequest(
+                "  Phòng   QLĐT   Quận 9  ",
+                "quan9@cityfix.vn",
+                "0901234567"
+        );
+        when(departmentRepository.existsByNameIgnoreCaseAndIsDeletedFalse("Phòng QLĐT Quận 9")).thenReturn(true);
+
+        assertThatThrownBy(() -> departmentService.createDepartment(messyReq))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.DEPARTMENT_NAME_EXISTS);
+
+        verify(departmentRepository).existsByNameIgnoreCaseAndIsDeletedFalse("Phòng QLĐT Quận 9");
+        verify(departmentRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("getDepartmentUsers_asManagerOutsideScope_throwsForbidden")
+    void getDepartmentUsers_asManagerOutsideScope_throwsForbidden() {
+        UUID otherDeptId = UUID.randomUUID();
+        User manager = User.builder()
+                .userId(UUID.randomUUID())
+                .email("manager@cityfix.vn")
+                .role(new Role(UUID.randomUUID(), "MANAGER"))
+                .status(UserStatus.ACTIVE)
+                .build();
+        authenticateAs(manager);
+
+        when(departmentRepository.findByDepartmentIdAndIsDeletedFalse(departmentId)).thenReturn(Optional.of(mockDepartment));
+        when(managerDepartmentAccessValidator.requireManagedDepartmentIds(manager)).thenReturn(Set.of(otherDeptId));
+
+        assertThatThrownBy(() -> departmentService.getDepartmentUsers(departmentId))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.FORBIDDEN);
+
+        verify(userDepartmentRepository, never()).findDepartmentUsersWithRole(any());
+    }
+
+    @Test
+    @DisplayName("getDepartmentById_asManagerOutsideScope_throwsForbidden")
+    void getDepartmentById_asManagerOutsideScope_throwsForbidden() {
+        UUID otherDeptId = UUID.randomUUID();
+        User manager = User.builder()
+                .userId(UUID.randomUUID())
+                .email("manager@cityfix.vn")
+                .role(new Role(UUID.randomUUID(), "MANAGER"))
+                .status(UserStatus.ACTIVE)
+                .build();
+        authenticateAs(manager);
+
+        when(departmentRepository.findByDepartmentIdAndIsDeletedFalse(departmentId)).thenReturn(Optional.of(mockDepartment));
+        when(managerDepartmentAccessValidator.requireManagedDepartmentIds(manager)).thenReturn(Set.of(otherDeptId));
+
+        assertThatThrownBy(() -> departmentService.getDepartmentById(departmentId))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    @DisplayName("getDepartmentStaffBySubCategoryIds_asManager_filtersToManagedDepartmentsOnly")
+    void getDepartmentStaffBySubCategoryIds_asManager_filtersToManagedDepartmentsOnly() {
+        UUID subCatId = UUID.randomUUID();
+        UUID catId = UUID.randomUUID();
+        UUID unmanagedDeptId = UUID.randomUUID();
+
+        Category category = Category.builder().categoryId(catId).name("Giao thông").isActive(true).build();
+        SubCategory subCat = SubCategory.builder().subCategoryId(subCatId).name("Ổ gà").category(category).isActive(true).build();
+        Department unmanagedDept = Department.builder().departmentId(unmanagedDeptId).name("Phường khác").build();
+
+        RoutingRule managedRule = RoutingRule.builder()
+                .ruleId(UUID.randomUUID()).category(category).department(mockDepartment).province("TP.HCM").build();
+        RoutingRule unmanagedRule = RoutingRule.builder()
+                .ruleId(UUID.randomUUID()).category(category).department(unmanagedDept).province("TP.HCM").build();
+
+        User manager = User.builder()
+                .userId(UUID.randomUUID())
+                .email("manager@cityfix.vn")
+                .role(new Role(UUID.randomUUID(), "MANAGER"))
+                .status(UserStatus.ACTIVE)
+                .build();
+        authenticateAs(manager);
+
+        User managedStaff = User.builder()
+                .userId(UUID.randomUUID())
+                .email("staff.managed@cityfix.vn")
+                .role(new Role(UUID.randomUUID(), "STAFF"))
+                .status(UserStatus.ACTIVE)
+                .build();
+        UserDepartment managedUd = UserDepartment.builder()
+                .user(managedStaff).department(mockDepartment).createdAt(LocalDateTime.now()).build();
+
+        when(subCategoryRepository.findBySubCategoryIdInAndIsDeletedFalse(anyCollection())).thenReturn(List.of(subCat));
+        when(routingRuleRepository.findByCategoryCategoryIdInAndIsDeletedFalse(anyCollection()))
+                .thenReturn(List.of(managedRule, unmanagedRule));
+        when(managerDepartmentAccessValidator.requireManagedDepartmentIds(manager)).thenReturn(Set.of(departmentId));
+        when(userDepartmentRepository.findDepartmentUsersWithRoleByDepartmentIdIn(Set.of(departmentId)))
+                .thenReturn(List.of(managedUd));
+
+        List<DepartmentUserResponse> result = departmentService.getDepartmentStaffBySubCategoryIds(
+                List.of(subCatId), "TP.HCM", null);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getEmail()).isEqualTo("staff.managed@cityfix.vn");
+        verify(userDepartmentRepository).findDepartmentUsersWithRoleByDepartmentIdIn(Set.of(departmentId));
+    }
+
+    @Test
+    @DisplayName("getDepartmentUsers_enrichSpecialties_ignoresInactiveSpecialty")
+    void getDepartmentUsers_enrichSpecialties_ignoresInactiveSpecialty() {
+        UUID staffId = UUID.randomUUID();
+        User staff = User.builder()
+                .userId(staffId)
+                .email("staff@cityfix.vn")
+                .role(new Role(UUID.randomUUID(), "STAFF"))
+                .status(UserStatus.ACTIVE)
+                .build();
+        UserDepartment ud = UserDepartment.builder()
+                .user(staff).department(mockDepartment).createdAt(LocalDateTime.now()).build();
+
+        Specialty activeSp = Specialty.builder().specialtyId(UUID.randomUUID()).name("Cây xanh").isActive(true).build();
+        Specialty inactiveSp = Specialty.builder().specialtyId(UUID.randomUUID()).name("Đã tắt").isActive(false).build();
+
+        when(departmentRepository.findByDepartmentIdAndIsDeletedFalse(departmentId)).thenReturn(Optional.of(mockDepartment));
+        when(userDepartmentRepository.findDepartmentUsersWithRole(departmentId)).thenReturn(List.of(ud));
+        when(staffSpecialtyRepository.findActiveMappingsWithSpecialtyByStaffIdIn(List.of(staffId)))
+                .thenReturn(List.of(
+                        StaffSpecialty.builder().staff(staff).specialty(activeSp).build(),
+                        StaffSpecialty.builder().staff(staff).specialty(inactiveSp).build()
+                ));
+
+        List<DepartmentUserResponse> result = departmentService.getDepartmentUsers(departmentId);
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getSpecialties()).hasSize(1);
+        assertThat(result.get(0).getSpecialties().get(0).getName()).isEqualTo("Cây xanh");
     }
 }
