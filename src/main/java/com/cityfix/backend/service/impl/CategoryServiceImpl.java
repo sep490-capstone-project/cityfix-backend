@@ -6,6 +6,7 @@ import com.cityfix.backend.model.dto.request.CategoryRequest;
 import com.cityfix.backend.model.dto.response.CategoryResponse;
 import com.cityfix.backend.model.entity.Category;
 import com.cityfix.backend.repository.CategoryRepository;
+import com.cityfix.backend.repository.WorkflowRepository;
 import com.cityfix.backend.service.CategoryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -21,6 +22,7 @@ import java.util.stream.Collectors;
 public class CategoryServiceImpl implements CategoryService {
 
     private final CategoryRepository categoryRepository;
+    private final WorkflowRepository workflowRepository;
 
     @Override
     @Transactional(readOnly = true)
@@ -72,9 +74,15 @@ public class CategoryServiceImpl implements CategoryService {
         Category category = categoryRepository.findByCategoryIdAndIsDeletedFalse(id)
                 .orElseThrow(() -> new AppException(ErrorCode.CATEGORY_NOT_FOUND));
         
+        LocalDateTime now = LocalDateTime.now();
+        category.setActive(false);
         category.setDeleted(true);
-        category.setDeletedAt(LocalDateTime.now());
+        category.setDeletedAt(now);
         categoryRepository.save(category);
+
+        if (workflowRepository != null) {
+            workflowRepository.deactivateActiveWorkflowsByCategoryId(id, now);
+        }
     }
 
     private CategoryResponse mapToResponse(Category category) {

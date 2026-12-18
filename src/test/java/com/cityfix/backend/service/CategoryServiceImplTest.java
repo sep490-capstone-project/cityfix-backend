@@ -5,6 +5,7 @@ import com.cityfix.backend.model.dto.request.CategoryRequest;
 import com.cityfix.backend.model.dto.response.CategoryResponse;
 import com.cityfix.backend.model.entity.Category;
 import com.cityfix.backend.repository.CategoryRepository;
+import com.cityfix.backend.repository.WorkflowRepository;
 import com.cityfix.backend.service.impl.CategoryServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -28,6 +29,9 @@ class CategoryServiceImplTest {
 
     @Mock
     private CategoryRepository categoryRepository;
+
+    @Mock
+    private WorkflowRepository workflowRepository;
 
     @InjectMocks
     private CategoryServiceImpl categoryService;
@@ -156,8 +160,10 @@ class CategoryServiceImplTest {
 
         categoryService.deleteCategory(categoryId);
 
+        assertThat(category.isActive()).isFalse();
         assertThat(category.isDeleted()).isTrue();
         verify(categoryRepository, times(1)).save(category);
+        verify(workflowRepository).deactivateActiveWorkflowsByCategoryId(eq(categoryId), any(java.time.LocalDateTime.class));
     }
 
     @Test

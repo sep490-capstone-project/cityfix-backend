@@ -321,6 +321,41 @@ public enum ErrorCode {
     USER_NOT_STAFF(
             HttpStatus.BAD_REQUEST,
             "Tài khoản mục tiêu không có vai trò STAFF"
+    ),
+
+    SUB_STEP_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy bước con (checklist mẫu)"
+    ),
+
+    WORKFLOW_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy quy trình mẫu"
+    ),
+
+    WORKFLOW_NAME_EXISTS(
+            HttpStatus.CONFLICT,
+            "Tên quy trình mẫu đã tồn tại"
+    ),
+
+    WORKFLOW_SIGNATURE_EXISTS(
+            HttpStatus.CONFLICT,
+            "Đã tồn tại quy trình mẫu đang hoạt động cho tổ hợp sự cố phụ này"
+    ),
+
+    WORKFLOW_DUPLICATE_STEP(
+            HttpStatus.BAD_REQUEST,
+            "Không được chọn trùng cùng một bước xử lý trong một quy trình mẫu"
+    ),
+
+    WORKFLOW_STEP_SUBCATEGORY_MISMATCH(
+            HttpStatus.BAD_REQUEST,
+            "Bước xử lý không thuộc danh sách sự cố phụ của quy trình mẫu"
+    ),
+
+    STEP_IN_USE_BY_WORKFLOW(
+            HttpStatus.CONFLICT,
+            "Bước xử lý đang được sử dụng trong quy trình mẫu, không thể xóa hoặc chuyển sang sự cố phụ không thuộc quy trình"
     );
 
     private final HttpStatus status;
