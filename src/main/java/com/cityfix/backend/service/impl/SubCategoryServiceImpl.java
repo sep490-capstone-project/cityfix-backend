@@ -12,6 +12,7 @@ import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.repository.CategoryRepository;
 import com.cityfix.backend.repository.StepRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
+import com.cityfix.backend.repository.WorkflowRepository;
 import com.cityfix.backend.service.SubCategoryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -29,6 +30,7 @@ public class SubCategoryServiceImpl implements SubCategoryService {
     private final SubCategoryRepository subCategoryRepository;
     private final CategoryRepository categoryRepository;
     private final StepRepository stepRepository;
+    private final WorkflowRepository workflowRepository;
     private final SubCategoryMapper subCategoryMapper;
 
     @Override
@@ -72,7 +74,12 @@ public class SubCategoryServiceImpl implements SubCategoryService {
                 .sum();
         subCategory.setSla(totalSla);
 
-        return subCategoryMapper.toResponse(subCategoryRepository.save(subCategory));
+        SubCategory saved = subCategoryRepository.save(subCategory);
+        if (!subCategory.isActive() && workflowRepository != null) {
+            workflowRepository.deactivateActiveWorkflowsBySubCategoryId(id, LocalDateTime.now());
+        }
+
+        return subCategoryMapper.toResponse(saved);
     }
 
     @Override
@@ -81,10 +88,15 @@ public class SubCategoryServiceImpl implements SubCategoryService {
         SubCategory subCategory = subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(id)
                 .orElseThrow(() -> new AppException(ErrorCode.SUBCATEGORY_NOT_FOUND));
         
+        LocalDateTime now = LocalDateTime.now();
         subCategory.setActive(false);
         subCategory.setDeleted(true);
-        subCategory.setDeletedAt(LocalDateTime.now());
+        subCategory.setDeletedAt(now);
         subCategoryRepository.save(subCategory);
+
+        if (workflowRepository != null) {
+            workflowRepository.deactivateActiveWorkflowsBySubCategoryId(id, now);
+        }
     }
 
     @Override

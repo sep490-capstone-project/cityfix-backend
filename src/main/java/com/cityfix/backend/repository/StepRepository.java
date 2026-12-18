@@ -19,6 +19,8 @@ public interface StepRepository extends JpaRepository<Step, UUID> {
     List<Step> findByIsDeletedFalse();
     @EntityGraph(attributePaths = {"subCategory", "requiredSpecialty"})
     java.util.Optional<Step> findByStepIdAndIsDeletedFalse(UUID stepId);
+    @EntityGraph(attributePaths = {"subCategory", "requiredSpecialty"})
+    List<Step> findByStepIdInAndIsDeletedFalse(Collection<UUID> stepIds);
     java.util.Optional<Step> findBySubCategory_SubCategoryIdAndStepNameAndIsDeletedFalse(UUID subCategoryId, String stepName);
     long countByIsDeletedFalse();
 }

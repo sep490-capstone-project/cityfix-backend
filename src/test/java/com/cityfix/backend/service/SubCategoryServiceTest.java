@@ -11,6 +11,7 @@ import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.Priority;
 import com.cityfix.backend.repository.CategoryRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
+import com.cityfix.backend.repository.WorkflowRepository;
 import com.cityfix.backend.service.impl.SubCategoryServiceImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +38,9 @@ class SubCategoryServiceTest {
 
     @Mock
     private com.cityfix.backend.repository.StepRepository stepRepository;
+
+    @Mock
+    private WorkflowRepository workflowRepository;
 
     @Mock
     private SubCategoryMapper subCategoryMapper;
@@ -111,6 +115,7 @@ class SubCategoryServiceTest {
         assertNotNull(result);
         assertEquals(36, subCategory.getSla());
         verify(subCategoryRepository).save(subCategory);
+        verify(workflowRepository, never()).deactivateActiveWorkflowsBySubCategoryId(any(), any());
     }
 
     @Test
@@ -219,6 +224,7 @@ class SubCategoryServiceTest {
         assertTrue(subCategory.isDeleted());
         assertNotNull(subCategory.getDeletedAt());
         verify(subCategoryRepository).save(subCategory);
+        verify(workflowRepository).deactivateActiveWorkflowsBySubCategoryId(eq(subCatId), any(java.time.LocalDateTime.class));
     }
 
     @Test
@@ -267,5 +273,22 @@ class SubCategoryServiceTest {
         request.setDefaultLevel(null);
         subCategoryService.createSubCategory(request);
         assertEquals(ManagementLevel.WARD, subCategory.getDefaultLevel());
+    }
+
+    @Test
+    void updateSubCategory_Deactivated_DeactivatesRelatedActiveWorkflows() {
+        UUID subCatId = subCategory.getSubCategoryId();
+        request.setIsActive(false);
+
+        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCatId)).thenReturn(Optional.of(subCategory));
+        when(categoryRepository.findByCategoryIdAndIsDeletedFalse(request.getCategoryId())).thenReturn(Optional.of(category));
+        when(stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subCatId)).thenReturn(java.util.Collections.emptyList());
+        when(subCategoryRepository.save(any(SubCategory.class))).thenReturn(subCategory);
+        when(subCategoryMapper.toResponse(subCategory)).thenReturn(response);
+
+        subCategoryService.updateSubCategory(subCatId, request);
+
+        assertFalse(subCategory.isActive());
+        verify(workflowRepository).deactivateActiveWorkflowsBySubCategoryId(eq(subCatId), any(java.time.LocalDateTime.class));
     }
 }
