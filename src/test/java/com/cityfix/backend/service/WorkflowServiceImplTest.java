@@ -527,6 +527,54 @@ class WorkflowServiceImplTest {
     }
 
     @Test
+    @DisplayName("findActiveWorkflowBySubCategoryIds_parentCategorySoftDeleted_throwsWorkflowNotFound")
+    void findActiveWorkflowBySubCategoryIds_parentCategorySoftDeleted_throwsWorkflowNotFound() {
+        UUID wfId = UUID.randomUUID();
+        String sig = WorkflowSignatureUtils.buildSignature(List.of(subCatTreeId));
+        catTree.setDeleted(true);
+        Workflow activeWf = Workflow.builder()
+                .workflowId(wfId)
+                .name("Quy trình cây ngã")
+                .subCategorySignature(sig)
+                .isActive(true)
+                .build();
+
+        when(workflowRepository.findBySubCategorySignatureAndIsActiveTrueAndIsDeletedFalse(sig))
+                .thenReturn(Optional.of(activeWf));
+        when(workflowSubCategoryRepository.findWithSubCategoryByWorkflowId(wfId))
+                .thenReturn(List.of(WorkflowSubCategory.builder().workflow(activeWf).subCategory(subCatTree).build()));
+
+        assertThatThrownBy(() -> workflowService.findActiveWorkflowBySubCategoryIds(List.of(subCatTreeId)))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.WORKFLOW_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("findActiveWorkflowBySubCategoryIds_subCategoryInactive_throwsWorkflowNotFound")
+    void findActiveWorkflowBySubCategoryIds_subCategoryInactive_throwsWorkflowNotFound() {
+        UUID wfId = UUID.randomUUID();
+        String sig = WorkflowSignatureUtils.buildSignature(List.of(subCatTreeId));
+        subCatTree.setActive(false);
+        Workflow activeWf = Workflow.builder()
+                .workflowId(wfId)
+                .name("Quy trình cây ngã")
+                .subCategorySignature(sig)
+                .isActive(true)
+                .build();
+
+        when(workflowRepository.findBySubCategorySignatureAndIsActiveTrueAndIsDeletedFalse(sig))
+                .thenReturn(Optional.of(activeWf));
+        when(workflowSubCategoryRepository.findWithSubCategoryByWorkflowId(wfId))
+                .thenReturn(List.of(WorkflowSubCategory.builder().workflow(activeWf).subCategory(subCatTree).build()));
+
+        assertThatThrownBy(() -> workflowService.findActiveWorkflowBySubCategoryIds(List.of(subCatTreeId)))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.WORKFLOW_NOT_FOUND);
+    }
+
+    @Test
     @DisplayName("deleteWorkflow_existing_marksInactiveAndSoftDeleted")
     void deleteWorkflow_existing_marksInactiveAndSoftDeleted() {
         UUID wfId = UUID.randomUUID();

@@ -50,4 +50,21 @@ public interface WorkflowRepository extends JpaRepository<Workflow, UUID> {
             @Param("subCategoryId") UUID subCategoryId,
             @Param("updatedAt") LocalDateTime updatedAt
     );
+
+    @Modifying
+    @Query("""
+        UPDATE Workflow w
+        SET w.isActive = false, w.updatedAt = :updatedAt
+        WHERE w.isDeleted = false
+          AND w.isActive = true
+          AND EXISTS (
+              SELECT 1 FROM WorkflowSubCategory wsc
+              WHERE wsc.workflow = w
+                AND wsc.subCategory.category.categoryId = :categoryId
+          )
+        """)
+    int deactivateActiveWorkflowsByCategoryId(
+            @Param("categoryId") UUID categoryId,
+            @Param("updatedAt") LocalDateTime updatedAt
+    );
 }

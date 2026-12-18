@@ -260,7 +260,37 @@ public class WorkflowServiceImpl implements WorkflowService {
         Workflow workflow = workflowRepository
                 .findBySubCategorySignatureAndIsActiveTrueAndIsDeletedFalse(signature)
                 .orElseThrow(() -> new AppException(ErrorCode.WORKFLOW_NOT_FOUND));
-        return loadFullWorkflowResponse(workflow);
+
+        UUID workflowId = workflow.getWorkflowId();
+        List<WorkflowSubCategory> subCatMappings = workflowSubCategoryRepository.findWithSubCategoryByWorkflowId(workflowId);
+        List<WorkflowSubCategory> safeSubCatMappings = subCatMappings != null ? subCatMappings : Collections.emptyList();
+        if (!hasAllActiveSubCategoriesAndCategories(safeSubCatMappings)) {
+            throw new AppException(ErrorCode.WORKFLOW_NOT_FOUND);
+        }
+
+        List<WorkflowStep> workflowSteps = workflowStepRepository.findWithStepDetailsByWorkflowId(workflowId);
+        return buildWorkflowResponseFromLoaded(
+                workflow,
+                safeSubCatMappings,
+                workflowSteps != null ? workflowSteps : Collections.emptyList()
+        );
+    }
+
+    private boolean hasAllActiveSubCategoriesAndCategories(List<WorkflowSubCategory> subCatMappings) {
+        if (subCatMappings == null || subCatMappings.isEmpty()) {
+            return false;
+        }
+        for (WorkflowSubCategory wsc : subCatMappings) {
+            SubCategory sc = wsc != null ? wsc.getSubCategory() : null;
+            if (sc == null || sc.isDeleted() || !sc.isActive()) {
+                return false;
+            }
+            Category category = sc.getCategory();
+            if (category != null && (category.isDeleted() || !category.isActive())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override
