@@ -8,10 +8,14 @@ import com.cityfix.backend.model.dto.response.StepResponse;
 import com.cityfix.backend.model.entity.Specialty;
 import com.cityfix.backend.model.entity.Step;
 import com.cityfix.backend.model.entity.SubCategory;
+import com.cityfix.backend.model.entity.SubStep;
 import com.cityfix.backend.repository.SpecialtyRepository;
 import com.cityfix.backend.repository.StepRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
+import com.cityfix.backend.repository.SubStepRepository;
+import com.cityfix.backend.repository.WorkflowStepRepository;
 import com.cityfix.backend.service.impl.StepServiceImpl;
+import org.mapstruct.factory.Mappers;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -37,6 +41,12 @@ class StepServiceTest {
 
     @Mock
     private SpecialtyRepository specialtyRepository;
+
+    @Mock
+    private SubStepRepository subStepRepository;
+
+    @Mock
+    private WorkflowStepRepository workflowStepRepository;
 
     @Mock
     private StepMapper stepMapper;
@@ -282,5 +292,111 @@ class StepServiceTest {
         AppException ex = assertThrows(AppException.class, () -> stepService.createStep(request));
         assertEquals(ErrorCode.SPECIALTY_NOT_FOUND, ex.getErrorCode());
         verify(stepRepository, never()).save(any());
+    }
+
+    @Test
+    void getStepsBySubCategoryId_EnrichesOrderedSubSteps() {
+        SubStep ss1 = SubStep.builder().subStepId(UUID.randomUUID()).step(step).title("Đặt rào chắn").orderIndex(1).build();
+        SubStep ss2 = SubStep.builder().subStepId(UUID.randomUUID()).step(step).title("Cưa cây").orderIndex(2).build();
+
+        when(stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subCategoryId))
+                .thenReturn(java.util.List.of(step));
+        when(stepMapper.toResponse(step)).thenReturn(response);
+        when(subStepRepository.findByStep_StepIdInAndIsDeletedFalseOrderByOrderIndexAscCreatedAtAsc(java.util.List.of(stepId)))
+                .thenReturn(java.util.List.of(ss1, ss2));
+
+        java.util.List<StepResponse> results = stepService.getStepsBySubCategoryId(subCategoryId);
+
+        assertEquals(1, results.size());
+        assertNotNull(results.get(0).getSubSteps());
+        assertEquals(2, results.get(0).getSubSteps().size());
+        assertEquals("Đặt rào chắn", results.get(0).getSubSteps().get(0).getTitle());
+        assertEquals("Cưa cây", results.get(0).getSubSteps().get(1).getTitle());
+    }
+
+    @Test
+    void deleteStep_WhenReferencedByWorkflow_ThrowsConflict() {
+        when(stepRepository.findByStepIdAndIsDeletedFalse(stepId)).thenReturn(Optional.of(step));
+        when(workflowStepRepository.existsByStep_StepIdAndWorkflow_IsDeletedFalse(stepId)).thenReturn(true);
+
+        AppException ex = assertThrows(AppException.class, () -> stepService.deleteStep(stepId));
+
+        assertEquals(ErrorCode.STEP_IN_USE_BY_WORKFLOW, ex.getErrorCode());
+        verify(stepRepository, never()).save(any());
+        verify(subStepRepository, never()).softDeleteByStepId(any(), any());
+    }
+
+    @Test
+    void deleteStep_WhenNotInWorkflow_CascadesSoftDeleteToSubSteps() {
+        when(stepRepository.findByStepIdAndIsDeletedFalse(stepId)).thenReturn(Optional.of(step));
+        when(workflowStepRepository.existsByStep_StepIdAndWorkflow_IsDeletedFalse(stepId)).thenReturn(false);
+        when(stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subCategoryId))
+                .thenReturn(java.util.List.of());
+
+        stepService.deleteStep(stepId);
+
+        assertTrue(step.isDeleted());
+        verify(stepRepository).save(step);
+        verify(subStepRepository).softDeleteByStepId(eq(stepId), any(java.time.LocalDateTime.class));
+    }
+
+    @Test
+    void updateStep_ChangeSubCategoryWhileUsedByWorkflowWithoutNewSubCategory_ThrowsConflict() {
+        UUID newSubCategoryId = UUID.randomUUID();
+        SubCategory newSubCategory = SubCategory.builder()
+                .subCategoryId(newSubCategoryId)
+                .name("Other SubCategory")
+                .build();
+        request.setSubCategoryId(newSubCategoryId);
+
+        when(stepRepository.findByStepIdAndIsDeletedFalse(stepId)).thenReturn(Optional.of(step));
+        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(newSubCategoryId))
+                .thenReturn(Optional.of(newSubCategory));
+        when(workflowStepRepository.existsNonDeletedWorkflowUsingStepWithoutSubCategory(stepId, newSubCategoryId))
+                .thenReturn(true);
+
+        AppException ex = assertThrows(AppException.class, () -> stepService.updateStep(stepId, request));
+
+        assertEquals(ErrorCode.STEP_IN_USE_BY_WORKFLOW, ex.getErrorCode());
+        verify(stepRepository, never()).save(any());
+    }
+
+    @Test
+    void stepMapper_InactiveOrDeletedSpecialty_MapsSpecialtyFieldsToNull() {
+        StepMapper realMapper = Mappers.getMapper(StepMapper.class);
+
+        Specialty inactiveSpecialty = Specialty.builder()
+                .specialtyId(UUID.randomUUID())
+                .name("Chuyên môn đã tắt")
+                .isActive(false)
+                .build();
+        step.setRequiredSpecialty(inactiveSpecialty);
+
+        StepResponse inactiveResp = realMapper.toResponse(step);
+        assertNull(inactiveResp.getRequiredSpecialtyId());
+        assertNull(inactiveResp.getRequiredSpecialtyName());
+
+        Specialty deletedSpecialty = Specialty.builder()
+                .specialtyId(UUID.randomUUID())
+                .name("Chuyên môn đã xóa")
+                .isActive(true)
+                .build();
+        deletedSpecialty.setDeleted(true);
+        step.setRequiredSpecialty(deletedSpecialty);
+
+        StepResponse deletedResp = realMapper.toResponse(step);
+        assertNull(deletedResp.getRequiredSpecialtyId());
+        assertNull(deletedResp.getRequiredSpecialtyName());
+
+        Specialty activeSpecialty = Specialty.builder()
+                .specialtyId(UUID.randomUUID())
+                .name("Điện lực")
+                .isActive(true)
+                .build();
+        step.setRequiredSpecialty(activeSpecialty);
+
+        StepResponse activeResp = realMapper.toResponse(step);
+        assertEquals(activeSpecialty.getSpecialtyId(), activeResp.getRequiredSpecialtyId());
+        assertEquals("Điện lực", activeResp.getRequiredSpecialtyName());
     }
 }

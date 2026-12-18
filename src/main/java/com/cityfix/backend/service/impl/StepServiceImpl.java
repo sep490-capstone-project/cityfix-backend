@@ -5,21 +5,28 @@ import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.mapper.StepMapper;
 import com.cityfix.backend.model.dto.request.StepRequest;
 import com.cityfix.backend.model.dto.response.StepResponse;
+import com.cityfix.backend.model.dto.response.SubStepResponse;
 import com.cityfix.backend.model.entity.Specialty;
 import com.cityfix.backend.model.entity.Step;
 import com.cityfix.backend.model.entity.SubCategory;
+import com.cityfix.backend.model.entity.SubStep;
 import com.cityfix.backend.repository.SpecialtyRepository;
 import com.cityfix.backend.repository.StepRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
+import com.cityfix.backend.repository.SubStepRepository;
+import com.cityfix.backend.repository.WorkflowStepRepository;
 import com.cityfix.backend.service.StepService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -32,6 +39,8 @@ public class StepServiceImpl implements StepService {
     private final StepRepository stepRepository;
     private final SubCategoryRepository subCategoryRepository;
     private final SpecialtyRepository specialtyRepository;
+    private final SubStepRepository subStepRepository;
+    private final WorkflowStepRepository workflowStepRepository;
     private final StepMapper stepMapper;
 
     @Override
@@ -49,7 +58,11 @@ public class StepServiceImpl implements StepService {
 
         recalculateSubCategorySla(subCategory);
 
-        return stepMapper.toResponse(savedStep);
+        StepResponse response = stepMapper.toResponse(savedStep);
+        if (response != null) {
+            enrichSubSteps(List.of(response));
+        }
+        return response;
     }
 
     @Override
@@ -62,6 +75,17 @@ public class StepServiceImpl implements StepService {
 
         SubCategory subCategory = subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(request.getSubCategoryId())
                 .orElseThrow(() -> new AppException(ErrorCode.SUBCATEGORY_NOT_FOUND));
+
+        boolean subCategoryChanged = oldSubCategory != null && oldSubCategory.getSubCategoryId() != null
+                && !oldSubCategory.getSubCategoryId().equals(subCategory.getSubCategoryId());
+        if (subCategoryChanged
+                && workflowStepRepository != null
+                && workflowStepRepository.existsNonDeletedWorkflowUsingStepWithoutSubCategory(id, subCategory.getSubCategoryId())) {
+            throw new AppException(
+                    ErrorCode.STEP_IN_USE_BY_WORKFLOW,
+                    "Bước xử lý đang được sử dụng trong quy trình mẫu không chứa sự cố phụ mới"
+            );
+        }
 
         Specialty requiredSpecialty = resolveRequiredSpecialty(request.getRequiredSpecialtyId());
 
@@ -79,7 +103,11 @@ public class StepServiceImpl implements StepService {
         }
         recalculateSubCategorySla(subCategory);
 
-        return stepMapper.toResponse(savedStep);
+        StepResponse response = stepMapper.toResponse(savedStep);
+        if (response != null) {
+            enrichSubSteps(List.of(response));
+        }
+        return response;
     }
 
     private Specialty resolveRequiredSpecialty(UUID specialtyId) {
@@ -100,10 +128,22 @@ public class StepServiceImpl implements StepService {
         Step step = stepRepository.findByStepIdAndIsDeletedFalse(id)
                 .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
 
+        if (workflowStepRepository != null && workflowStepRepository.existsByStep_StepIdAndWorkflow_IsDeletedFalse(id)) {
+            throw new AppException(
+                    ErrorCode.STEP_IN_USE_BY_WORKFLOW,
+                    "Bước xử lý đang được sử dụng trong quy trình mẫu, vui lòng gỡ khỏi quy trình trước khi xóa"
+            );
+        }
+
         SubCategory subCategory = step.getSubCategory();
+        LocalDateTime now = LocalDateTime.now();
         step.setDeleted(true);
-        step.setDeletedAt(LocalDateTime.now());
+        step.setDeletedAt(now);
         stepRepository.save(step);
+
+        if (subStepRepository != null) {
+            subStepRepository.softDeleteByStepId(id, now);
+        }
 
         if (subCategory != null) {
             recalculateSubCategorySla(subCategory, id);
@@ -135,9 +175,11 @@ public class StepServiceImpl implements StepService {
     @Override
     @Transactional(readOnly = true)
     public List<StepResponse> getAllSteps() {
-        return stepRepository.findByIsDeletedFalse().stream()
+        List<StepResponse> responses = stepRepository.findByIsDeletedFalse().stream()
                 .map(stepMapper::toResponse)
                 .collect(Collectors.toList());
+        enrichSubSteps(responses);
+        return responses;
     }
 
     @Override
@@ -146,9 +188,11 @@ public class StepServiceImpl implements StepService {
         if (subCategoryId == null) {
             return Collections.emptyList();
         }
-        return stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subCategoryId).stream()
+        List<StepResponse> responses = stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subCategoryId).stream()
                 .map(stepMapper::toResponse)
                 .collect(Collectors.toList());
+        enrichSubSteps(responses);
+        return responses;
     }
 
     @Override
@@ -163,8 +207,55 @@ public class StepServiceImpl implements StepService {
         if (distinctIds.isEmpty()) {
             return Collections.emptyList();
         }
-        return stepRepository.findBySubCategory_SubCategoryIdInAndIsDeletedFalse(distinctIds).stream()
+        List<StepResponse> responses = stepRepository.findBySubCategory_SubCategoryIdInAndIsDeletedFalse(distinctIds).stream()
                 .map(stepMapper::toResponse)
                 .collect(Collectors.toList());
+        enrichSubSteps(responses);
+        return responses;
+    }
+
+    private void enrichSubSteps(List<StepResponse> responses) {
+        if (responses == null || responses.isEmpty()) {
+            return;
+        }
+        for (StepResponse resp : responses) {
+            if (resp != null && resp.getSubSteps() == null) {
+                resp.setSubSteps(Collections.emptyList());
+            }
+        }
+        if (subStepRepository == null) {
+            return;
+        }
+        List<UUID> stepIds = responses.stream()
+                .filter(Objects::nonNull)
+                .map(StepResponse::getStepId)
+                .filter(Objects::nonNull)
+                .distinct()
+                .toList();
+        if (stepIds.isEmpty()) {
+            return;
+        }
+        List<SubStep> subSteps = subStepRepository.findByStep_StepIdInAndIsDeletedFalseOrderByOrderIndexAscCreatedAtAsc(stepIds);
+        if (subSteps == null || subSteps.isEmpty()) {
+            return;
+        }
+        Map<UUID, List<SubStepResponse>> subStepsByStepId = new HashMap<>();
+        for (SubStep ss : subSteps) {
+            if (ss != null && !ss.isDeleted() && ss.getStep() != null && ss.getStep().getStepId() != null) {
+                subStepsByStepId.computeIfAbsent(ss.getStep().getStepId(), k -> new ArrayList<>())
+                        .add(SubStepResponse.builder()
+                                .subStepId(ss.getSubStepId())
+                                .stepId(ss.getStep().getStepId())
+                                .title(ss.getTitle())
+                                .description(ss.getDescription())
+                                .orderIndex(ss.getOrderIndex())
+                                .build());
+            }
+        }
+        for (StepResponse resp : responses) {
+            if (resp != null && resp.getStepId() != null) {
+                resp.setSubSteps(subStepsByStepId.getOrDefault(resp.getStepId(), Collections.emptyList()));
+            }
+        }
     }
 }
