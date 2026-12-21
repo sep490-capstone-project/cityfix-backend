@@ -15,6 +15,7 @@ import com.cityfix.backend.repository.CategoryRepository;
 import com.cityfix.backend.repository.JurisdictionZoneRepository;
 import com.cityfix.backend.repository.ZoneCategoryJurisdictionRepository;
 import com.cityfix.backend.service.JurisdictionZoneService;
+import com.cityfix.backend.util.GeoUtils;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVFormat;
@@ -47,6 +48,8 @@ import java.util.stream.Collectors;
 public class JurisdictionZoneServiceImpl implements JurisdictionZoneService {
 
     private static final long MAX_CSV_FILE_SIZE_BYTES = 10L * 1024 * 1024; // 10MB
+    static final int MAX_CSV_ROWS = 2000;
+    static final long JURISDICTION_IMPORT_ADVISORY_LOCK_KEY = 48002026L;
     private static final int SRID_WGS84 = 4326;
 
     private static final List<String> REQUIRED_HEADERS = List.of(
@@ -117,13 +120,15 @@ public class JurisdictionZoneServiceImpl implements JurisdictionZoneService {
                         row.description
                 ));
             } else {
-                if (existingDraft.zoneType != row.zoneType
+                if (!existingDraft.zoneName.equals(row.zoneName)
+                        || !Objects.equals(existingDraft.description, row.description)
+                        || existingDraft.zoneType != row.zoneType
                         || !existingDraft.bufferMeters.equals(row.bufferMeters)
                         || !existingDraft.geometry.equalsExact(row.geometry)) {
                     throw new AppException(
                             ErrorCode.JURISDICTION_CSV_INVALID,
                             "Dòng " + row.rowNumber + ": zone_code '" + row.zoneCode
-                                    + "' có thông tin zone_type, buffer_meters hoặc WKT không đồng nhất với dòng khai báo trước đó trong cùng tệp CSV."
+                                    + "' có thông tin zone_name, description, zone_type, buffer_meters hoặc WKT không đồng nhất với dòng khai báo trước đó trong cùng tệp CSV."
                     );
                 }
             }
@@ -131,6 +136,9 @@ public class JurisdictionZoneServiceImpl implements JurisdictionZoneService {
 
         // 1. Kiểm tra chồng lấn không gian & trùng hình học giống hệt giữa các dòng trong cùng tệp CSV
         validateInCsvOverlaps(parsedRows);
+
+        // 1.5. Khóa transaction-scoped advisory lock trên PostgreSQL để chống race condition khi import CSV đồng thời
+        jurisdictionZoneRepository.acquireImportAdvisoryLock(JURISDICTION_IMPORT_ADVISORY_LOCK_KEY);
 
         // 2. Nạp trước các zone đã tồn tại trong DB theo danh sách zone_code trong CSV
         List<JurisdictionZone> existingZones = jurisdictionZoneRepository.findActiveByNormalizedCodes(zoneDraftsByCode.keySet());
@@ -323,10 +331,11 @@ public class JurisdictionZoneServiceImpl implements JurisdictionZoneService {
         if (raw == null || raw.isBlank()) {
             return "";
         }
-        String cleaned = raw.trim().replaceAll("\\s+", " ");
         if ("PROVINCE".equalsIgnoreCase(type)) {
-            cleaned = cleaned.replaceFirst("(?iu)^(thành\\s+phố\\s+|tỉnh\\s+|tp\\.\\s*|tp\\s+)", "").trim();
-        } else if ("WARD".equalsIgnoreCase(type)) {
+            return GeoUtils.normalizeProvince(raw);
+        }
+        String cleaned = raw.trim().replaceAll("\\s+", " ");
+        if ("WARD".equalsIgnoreCase(type)) {
             cleaned = cleaned.replaceFirst("(?iu)^(phường\\s+|p\\.\\s*|xã\\s+|thị\\s+trấn\\s+|tt\\.\\s*|đặc\\s+khu\\s+)", "").trim();
         }
         return cleaned.replaceAll("\\s+", " ").trim();
@@ -436,6 +445,12 @@ public class JurisdictionZoneServiceImpl implements JurisdictionZoneService {
 
             for (CSVRecord record : parser) {
                 int rowNumber = (int) record.getRecordNumber() + 1;
+                if (rows.size() >= MAX_CSV_ROWS) {
+                    throw new AppException(
+                            ErrorCode.JURISDICTION_CSV_INVALID,
+                            "Số dòng dữ liệu trong tệp CSV vượt quá giới hạn tối đa " + MAX_CSV_ROWS + " dòng mỗi lần import."
+                    );
+                }
 
                 String zoneCode = getRequiredField(record, normalizedHeaderToActual.get("zone_code"), "zone_code", rowNumber);
                 if (zoneCode.length() > 100) {
@@ -599,6 +614,17 @@ public class JurisdictionZoneServiceImpl implements JurisdictionZoneService {
             );
         }
 
+        // Kiểm tra toàn bộ tọa độ nằm trong phạm vi hợp lệ của hệ tọa độ WGS84
+        geom.apply((CoordinateFilter) c -> {
+            if (!Double.isFinite(c.x) || c.x < -180.0 || c.x > 180.0
+                    || !Double.isFinite(c.y) || c.y < -90.0 || c.y > 90.0) {
+                throw new AppException(
+                        ErrorCode.JURISDICTION_GEOMETRY_INVALID,
+                        "Dòng " + rowNumber + ": Tọa độ phải nằm trong phạm vi WGS84 (kinh độ [-180, 180], vĩ độ [-90, 90])."
+                );
+            }
+        });
+
         geom.setSRID(SRID_WGS84);
 
         if (!geom.isValid()) {
@@ -630,38 +656,42 @@ public class JurisdictionZoneServiceImpl implements JurisdictionZoneService {
     }
 
     private void validateInCsvOverlaps(List<ParsedCsvRow> rows) {
-        for (int i = 0; i < rows.size(); i++) {
-            ParsedCsvRow a = rows.get(i);
-            for (int j = i + 1; j < rows.size(); j++) {
-                ParsedCsvRow b = rows.get(j);
-                if (a.normalizedZoneCode.equals(b.normalizedZoneCode)) {
-                    continue;
-                }
-                if (!a.category.getCategoryId().equals(b.category.getCategoryId())) {
-                    continue;
-                }
+        Map<UUID, List<ParsedCsvRow>> rowsByCategory = new LinkedHashMap<>();
+        for (ParsedCsvRow row : rows) {
+            rowsByCategory.computeIfAbsent(row.category.getCategoryId(), k -> new ArrayList<>()).add(row);
+        }
 
-                // Chặn trùng hình học giống hệt (ST_Equals) cho cùng category_id kể cả khi khác priority
-                if (a.geometry.equalsTopo(b.geometry)) {
-                    throw new AppException(
-                            ErrorCode.JURISDICTION_OVERLAP_DETECTED,
-                            "Dòng " + b.rowNumber + " (zone '" + b.zoneCode + "') có tọa độ hình học trùng hệt với dòng "
-                                    + a.rowNumber + " (zone '" + a.zoneCode + "') cho cùng danh mục '"
-                                    + b.category.getName() + "' (không được phép dù khác mức ưu tiên)."
-                    );
-                }
+        for (List<ParsedCsvRow> categoryRows : rowsByCategory.values()) {
+            for (int i = 0; i < categoryRows.size(); i++) {
+                ParsedCsvRow a = categoryRows.get(i);
+                for (int j = i + 1; j < categoryRows.size(); j++) {
+                    ParsedCsvRow b = categoryRows.get(j);
+                    if (a.normalizedZoneCode.equals(b.normalizedZoneCode)) {
+                        continue;
+                    }
 
-                if (a.priority != b.priority) {
-                    continue;
-                }
+                    // Chặn trùng hình học giống hệt (ST_Equals) cho cùng category_id kể cả khi khác priority
+                    if (a.geometry.equalsTopo(b.geometry)) {
+                        throw new AppException(
+                                ErrorCode.JURISDICTION_OVERLAP_DETECTED,
+                                "Dòng " + b.rowNumber + " (zone '" + b.zoneCode + "') có tọa độ hình học trùng hệt với dòng "
+                                        + a.rowNumber + " (zone '" + a.zoneCode + "') cho cùng danh mục '"
+                                        + b.category.getName() + "' (không được phép dù khác mức ưu tiên)."
+                        );
+                    }
 
-                if (hasSpatialOverlap(a.zoneType, a.geometry, b.zoneType, b.geometry)) {
-                    throw new AppException(
-                            ErrorCode.JURISDICTION_OVERLAP_DETECTED,
-                            "Dòng " + b.rowNumber + " (zone '" + b.zoneCode + "') bị chồng lấn không gian với dòng "
-                                    + a.rowNumber + " (zone '" + a.zoneCode + "') cho cùng danh mục '"
-                                    + b.category.getName() + "' và mức ưu tiên " + b.priority + "."
-                    );
+                    if (a.priority != b.priority) {
+                        continue;
+                    }
+
+                    if (hasSpatialOverlap(a.zoneType, a.geometry, b.zoneType, b.geometry)) {
+                        throw new AppException(
+                                ErrorCode.JURISDICTION_OVERLAP_DETECTED,
+                                "Dòng " + b.rowNumber + " (zone '" + b.zoneCode + "') bị chồng lấn không gian với dòng "
+                                        + a.rowNumber + " (zone '" + a.zoneCode + "') cho cùng danh mục '"
+                                        + b.category.getName() + "' và mức ưu tiên " + b.priority + "."
+                        );
+                    }
                 }
             }
         }

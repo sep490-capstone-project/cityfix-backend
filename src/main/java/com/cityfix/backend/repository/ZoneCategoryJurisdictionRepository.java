@@ -86,6 +86,8 @@ public interface ZoneCategoryJurisdictionRepository extends JpaRepository<ZoneCa
               AND z.is_active = true
               AND zcj.is_deleted = false
               AND zcj.is_active = true
+              AND c.is_deleted = false
+              AND c.is_active = true
               AND zcj.category_id = :categoryId
               AND (
                   (z.zone_type = 'AREA'
@@ -101,7 +103,8 @@ public interface ZoneCategoryJurisdictionRepository extends JpaRepository<ZoneCa
                      ST_Distance(
                          z.geom::geography,
                          ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326)::geography
-                     ) ASC
+                     ) ASC,
+                     z.zone_id ASC
             LIMIT 1
             """, nativeQuery = true)
     Optional<JurisdictionResolutionProjection> resolveJurisdictionByPoint(

@@ -115,6 +115,8 @@ class JurisdictionZoneServiceImplTest {
         assertThat(result.getZonesUpdated()).isZero();
         assertThat(result.getMappingsCreated()).isEqualTo(2);
         assertThat(result.getMappingsUpdated()).isZero();
+        verify(jurisdictionZoneRepository, times(1))
+                .acquireImportAdvisoryLock(JurisdictionZoneServiceImpl.JURISDICTION_IMPORT_ADVISORY_LOCK_KEY);
         verify(jurisdictionZoneRepository, times(1)).save(any(JurisdictionZone.class));
         verify(zoneCategoryJurisdictionRepository, times(2)).save(any(ZoneCategoryJurisdiction.class));
     }
@@ -588,6 +590,109 @@ class JurisdictionZoneServiceImplTest {
                 .satisfies(ex -> assertThat(((AppException) ex).getErrorCode())
                         .isEqualTo(ErrorCode.ADMINISTRATIVE_BOUNDARY_NOT_FOUND));
         verifyNoInteractions(jurisdictionZoneRepository);
+    }
+
+    @Test
+    @DisplayName("importFromCsv_coordinatesOutOfWgs84Range_throwsGeometryInvalid")
+    void importFromCsv_coordinatesOutOfWgs84Range_throwsGeometryInvalid() {
+        when(categoryRepository.findAllByIsDeletedFalse()).thenReturn(List.of(catTree));
+
+        // Swapped lat/lng: Y = 106.78 (> 90)
+        String csv = HEADER
+                + "Z1,Swapped Coords,AREA,0,\"POLYGON((10.84 106.77, 10.85 106.77, 10.85 106.78, 10.84 106.78, 10.84 106.77))\",Cây xanh,WARD,10\n";
+
+        assertThatThrownBy(() -> service.importFromCsv(csvFile(csv)))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> {
+                    AppException appEx = (AppException) ex;
+                    assertThat(appEx.getErrorCode()).isEqualTo(ErrorCode.JURISDICTION_GEOMETRY_INVALID);
+                    assertThat(appEx.getMessage()).contains("Dòng 2").contains("WGS84");
+                });
+        verify(jurisdictionZoneRepository, never()).acquireImportAdvisoryLock(anyLong());
+        verify(jurisdictionZoneRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("importFromCsv_inconsistentZoneNameOrDescriptionForSameZoneCode_throwsCsvInvalid")
+    void importFromCsv_inconsistentZoneNameOrDescriptionForSameZoneCode_throwsCsvInvalid() {
+        when(categoryRepository.findAllByIsDeletedFalse()).thenReturn(List.of(catTree, catLight));
+
+        String headerWithDesc = "zone_code,zone_name,zone_type,buffer_meters,wkt,category_name,management_level,priority,description\n";
+
+        // Same zone_code, different zone_name
+        String diffNameCsv = headerWithDesc
+                + "Z1,Phường A,AREA,0,\"POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))\",Cây xanh,WARD,10,Mô tả 1\n"
+                + "Z1,Phường B,AREA,0,\"POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))\",Đèn đường,WARD,10,Mô tả 1\n";
+
+        assertThatThrownBy(() -> service.importFromCsv(csvFile(diffNameCsv)))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> {
+                    AppException appEx = (AppException) ex;
+                    assertThat(appEx.getErrorCode()).isEqualTo(ErrorCode.JURISDICTION_CSV_INVALID);
+                    assertThat(appEx.getMessage()).contains("Dòng 3").contains("zone_name");
+                });
+
+        // Same zone_code and zone_name, different description
+        String diffDescCsv = headerWithDesc
+                + "Z1,Phường A,AREA,0,\"POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))\",Cây xanh,WARD,10,Mô tả 1\n"
+                + "Z1,Phường A,AREA,0,\"POLYGON((0 0, 2 0, 2 2, 0 2, 0 0))\",Đèn đường,WARD,10,Mô tả 2\n";
+
+        assertThatThrownBy(() -> service.importFromCsv(csvFile(diffDescCsv)))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> {
+                    AppException appEx = (AppException) ex;
+                    assertThat(appEx.getErrorCode()).isEqualTo(ErrorCode.JURISDICTION_CSV_INVALID);
+                    assertThat(appEx.getMessage()).contains("Dòng 3").contains("description");
+                });
+    }
+
+    @Test
+    @DisplayName("importFromCsv_exceedingMaxCsvRows_throwsCsvInvalid")
+    void importFromCsv_exceedingMaxCsvRows_throwsCsvInvalid() {
+        when(categoryRepository.findAllByIsDeletedFalse()).thenReturn(List.of(catTree));
+
+        StringBuilder sb = new StringBuilder(HEADER);
+        for (int i = 0; i <= JurisdictionZoneServiceImpl.MAX_CSV_ROWS; i++) {
+            double x = (i % 100) * 0.01;
+            double y = (i / 100) * 0.01;
+            sb.append("Z_").append(i).append(",Zone ").append(i)
+                    .append(",ROAD,10,\"LINESTRING(").append(x).append(" ").append(y)
+                    .append(", ").append(x + 0.005).append(" ").append(y)
+                    .append(")\",Cây xanh,WARD,10\n");
+        }
+
+        assertThatThrownBy(() -> service.importFromCsv(csvFile(sb.toString())))
+                .isInstanceOf(AppException.class)
+                .satisfies(ex -> {
+                    AppException appEx = (AppException) ex;
+                    assertThat(appEx.getErrorCode()).isEqualTo(ErrorCode.JURISDICTION_CSV_INVALID);
+                    assertThat(appEx.getMessage()).contains(String.valueOf(JurisdictionZoneServiceImpl.MAX_CSV_ROWS));
+                });
+        verify(jurisdictionZoneRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("getAllZones_withHcmAndTphcmAliases_normalizesToHoChiMinhViaGeoUtils")
+    void getAllZones_withHcmAndTphcmAliases_normalizesToHoChiMinhViaGeoUtils() {
+        PageRequest pageable = PageRequest.of(0, 20);
+        when(jurisdictionZoneRepository.findActiveZonesByProvinceAndWard(
+                eq("HCM"), eq("Hồ Chí Minh"),
+                eq("Tăng Nhơn Phú"), eq("Tăng Nhơn Phú"),
+                any(PageRequest.class)))
+                .thenReturn(Page.empty(pageable));
+        when(jurisdictionZoneRepository.findActiveZonesByProvinceAndWard(
+                eq("TPHCM"), eq("Hồ Chí Minh"),
+                eq("Phường Tăng Nhơn Phú"), eq("Tăng Nhơn Phú"),
+                any(PageRequest.class)))
+                .thenReturn(Page.empty(pageable));
+
+        service.getAllZones(null, "HCM", "Tăng Nhơn Phú", pageable);
+        service.getAllZones(null, "TPHCM", "Phường Tăng Nhơn Phú", pageable);
+
+        verify(jurisdictionZoneRepository).findActiveZonesByProvinceAndWard(
+                eq("HCM"), eq("Hồ Chí Minh"), eq("Tăng Nhơn Phú"), eq("Tăng Nhơn Phú"), any(PageRequest.class));
+        verify(jurisdictionZoneRepository).findActiveZonesByProvinceAndWard(
+                eq("TPHCM"), eq("Hồ Chí Minh"), eq("Phường Tăng Nhơn Phú"), eq("Tăng Nhơn Phú"), any(PageRequest.class));
     }
 }
 

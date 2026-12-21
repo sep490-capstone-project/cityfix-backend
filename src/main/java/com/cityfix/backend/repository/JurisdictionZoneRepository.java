@@ -16,6 +16,9 @@ import java.util.UUID;
 @Repository
 public interface JurisdictionZoneRepository extends JpaRepository<JurisdictionZone, UUID> {
 
+    @Query(value = "SELECT pg_advisory_xact_lock(:lockKey)", nativeQuery = true)
+    void acquireImportAdvisoryLock(@Param("lockKey") long lockKey);
+
     Optional<JurisdictionZone> findByZoneIdAndIsDeletedFalse(UUID zoneId);
 
     @Query("""
