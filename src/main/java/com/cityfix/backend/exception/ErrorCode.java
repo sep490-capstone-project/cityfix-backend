@@ -356,6 +356,31 @@ public enum ErrorCode {
     STEP_IN_USE_BY_WORKFLOW(
             HttpStatus.CONFLICT,
             "Bước xử lý đang được sử dụng trong quy trình mẫu, không thể xóa hoặc chuyển sang sự cố phụ không thuộc quy trình"
+    ),
+
+    JURISDICTION_ZONE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy phân vùng địa lý xử lý sự cố"
+    ),
+
+    JURISDICTION_CSV_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "Tệp CSV phân vùng địa lý không hợp lệ"
+    ),
+
+    JURISDICTION_GEOMETRY_INVALID(
+            HttpStatus.BAD_REQUEST,
+            "Dữ liệu hình học WKT không hợp lệ"
+    ),
+
+    JURISDICTION_OVERLAP_DETECTED(
+            HttpStatus.CONFLICT,
+            "Phát hiện chồng lấn không gian giữa các phân vùng cùng loại sự cố và cùng mức ưu tiên"
+    ),
+
+    ADMINISTRATIVE_BOUNDARY_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy ranh giới địa giới hành chính"
     );
 
     private final HttpStatus status;
