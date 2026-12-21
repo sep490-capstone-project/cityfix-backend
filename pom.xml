@@ -154,6 +154,13 @@
             <version>2.0.3</version>
         </dependency>
 
+        <!-- Apache Commons CSV for GIS Jurisdiction Zone CSV Import -->
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-csv</artifactId>
+            <version>1.13.0</version>
+        </dependency>
+
 	</dependencies>
 
 
