@@ -7,4 +7,6 @@ public interface StaffAvailabilitySyncService {
     void markBusy(UUID staffId);
 
     void refreshAvailabilityOnStepFreed(UUID staffId);
+
+    void syncCompletedTasksCount(UUID staffId);
 }
