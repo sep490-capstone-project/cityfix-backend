@@ -171,4 +171,34 @@ public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
     );
 
     boolean existsByAssignee_UserIdAndStatusInAndIsDeletedFalse(UUID assigneeId, Collection<AssignmentStatus> statuses);
+
+    long countByAssignee_UserIdAndStatusInAndIsDeletedFalse(UUID assigneeId, Collection<AssignmentStatus> statuses);
+
+    @Query("""
+        SELECT COUNT(ts) FROM TicketStep ts
+        WHERE ts.assignee.userId = :assigneeId
+          AND ts.isDeleted = false
+          AND ts.status IN :statuses
+          AND ts.ticket.status NOT IN :excludedTicketStatuses
+        """)
+    long countActiveStepsByAssignee(
+            @Param("assigneeId") UUID assigneeId,
+            @Param("statuses") Collection<AssignmentStatus> statuses,
+            @Param("excludedTicketStatuses") Collection<TicketStatus> excludedTicketStatuses
+    );
+
+    @Query("""
+        SELECT COUNT(ts) FROM TicketStep ts
+        WHERE ts.assignee.userId = :assigneeId
+          AND ts.isDeleted = false
+          AND ts.status IN :statuses
+          AND COALESCE(ts.completedAt, ts.updatedAt) >= :monthStart
+          AND COALESCE(ts.completedAt, ts.updatedAt) < :nextMonthStart
+        """)
+    long countCompletedStepsInRange(
+            @Param("assigneeId") UUID assigneeId,
+            @Param("statuses") Collection<AssignmentStatus> statuses,
+            @Param("monthStart") LocalDateTime monthStart,
+            @Param("nextMonthStart") LocalDateTime nextMonthStart
+    );
 }

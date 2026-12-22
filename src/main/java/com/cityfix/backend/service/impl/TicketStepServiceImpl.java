@@ -245,10 +245,14 @@ public class TicketStepServiceImpl implements TicketStepService {
         managerDepartmentAccessValidator.validateStepAccess(currentUser, step, false);
 
         UUID assigneeId = step.getAssignee() != null ? step.getAssignee().getUserId() : null;
+        AssignmentStatus deletedStatus = step.getStatus();
         ticketStepRepository.delete(step);
 
         if (staffAvailabilitySyncService != null && assigneeId != null) {
             staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(assigneeId);
+            if (deletedStatus == AssignmentStatus.RESOLVED || deletedStatus == AssignmentStatus.COMPLETED) {
+                staffAvailabilitySyncService.syncCompletedTasksCount(assigneeId);
+            }
         }
 
         Ticket ticket = step.getTicket();

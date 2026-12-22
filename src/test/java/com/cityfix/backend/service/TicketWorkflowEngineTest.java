@@ -613,6 +613,7 @@ class TicketWorkflowEngineTest {
 
         verify(notificationService).notifyStepReopenedForStaff(eq(mockStep1), eq(manager), eq("Bằng chứng chưa đạt"));
         verify(staffAvailabilitySyncService).markBusy(eq(staff1.getUserId()));
+        verify(staffAvailabilitySyncService).syncCompletedTasksCount(eq(staff1.getUserId()));
     }
 
     @Test
@@ -636,6 +637,7 @@ class TicketWorkflowEngineTest {
         workflowEngine.handleStepCompletion(mockStep1.getId());
 
         verify(staffAvailabilitySyncService).refreshAvailabilityOnStepFreed(eq(staff1.getUserId()));
+        verify(staffAvailabilitySyncService).syncCompletedTasksCount(eq(staff1.getUserId()));
         verify(staffAvailabilitySyncService).markBusy(eq(staff2.getUserId()));
     }
 }
