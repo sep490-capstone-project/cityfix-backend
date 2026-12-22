@@ -97,7 +97,9 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
         }
 
         if (staffAvailabilitySyncService != null && completedStep.getAssignee() != null) {
-            staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(completedStep.getAssignee().getUserId());
+            UUID assigneeId = completedStep.getAssignee().getUserId();
+            staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(assigneeId);
+            staffAvailabilitySyncService.syncCompletedTasksCount(assigneeId);
         }
 
         // Fetch all steps for this ticket with dependencies eager-loaded
@@ -323,7 +325,9 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
         }
 
         if (staffAvailabilitySyncService != null && reopenedStep.getAssignee() != null) {
-            staffAvailabilitySyncService.markBusy(reopenedStep.getAssignee().getUserId());
+            UUID reopenedAssigneeId = reopenedStep.getAssignee().getUserId();
+            staffAvailabilitySyncService.markBusy(reopenedAssigneeId);
+            staffAvailabilitySyncService.syncCompletedTasksCount(reopenedAssigneeId);
         }
 
         if (stepsToRevert.isEmpty()) {
@@ -351,7 +355,11 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
             ticketStepRepository.save(dependentStep);
 
             if (staffAvailabilitySyncService != null && dependentStep.getAssignee() != null) {
-                staffAvailabilitySyncService.markBusy(dependentStep.getAssignee().getUserId());
+                UUID depAssigneeId = dependentStep.getAssignee().getUserId();
+                staffAvailabilitySyncService.markBusy(depAssigneeId);
+                if (prevStatus == AssignmentStatus.RESOLVED || prevStatus == AssignmentStatus.COMPLETED) {
+                    staffAvailabilitySyncService.syncCompletedTasksCount(depAssigneeId);
+                }
             }
 
             String dependentStepName = (dependentStep.getStep() != null && dependentStep.getStep().getStepName() != null)

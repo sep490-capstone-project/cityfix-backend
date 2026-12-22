@@ -105,4 +105,50 @@ class StaffAvailabilitySyncServiceImplTest {
         assertThat(staffUser.getIsAvailable()).isFalse();
         verify(userRepository, never()).save(any());
     }
+
+    @Test
+    @DisplayName("syncCompletedTasksCount_countChanged_updatesUserProfileAndSaves")
+    void syncCompletedTasksCount_countChanged_updatesUserProfileAndSaves() {
+        staffUser.setCompletedTasksCount(1);
+        when(userRepository.findByUserIdAndIsDeletedFalse(staffId)).thenReturn(Optional.of(staffUser));
+        when(ticketStepRepository.countByAssignee_UserIdAndStatusInAndIsDeletedFalse(
+                staffId, List.of(AssignmentStatus.RESOLVED, AssignmentStatus.COMPLETED)))
+                .thenReturn(4L);
+
+        syncService.syncCompletedTasksCount(staffId);
+
+        assertThat(staffUser.getCompletedTasksCount()).isEqualTo(4);
+        verify(userRepository).save(staffUser);
+    }
+
+    @Test
+    @DisplayName("syncCompletedTasksCount_countUnchanged_doesNotSave")
+    void syncCompletedTasksCount_countUnchanged_doesNotSave() {
+        staffUser.setCompletedTasksCount(3);
+        when(userRepository.findByUserIdAndIsDeletedFalse(staffId)).thenReturn(Optional.of(staffUser));
+        when(ticketStepRepository.countByAssignee_UserIdAndStatusInAndIsDeletedFalse(
+                staffId, List.of(AssignmentStatus.RESOLVED, AssignmentStatus.COMPLETED)))
+                .thenReturn(3L);
+
+        syncService.syncCompletedTasksCount(staffId);
+
+        assertThat(staffUser.getCompletedTasksCount()).isEqualTo(3);
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("syncCompletedTasksCount_nonStaffUser_doesNothing")
+    void syncCompletedTasksCount_nonStaffUser_doesNothing() {
+        User manager = User.builder()
+                .userId(staffId)
+                .role(new Role(UUID.randomUUID(), "MANAGER"))
+                .completedTasksCount(0)
+                .build();
+        when(userRepository.findByUserIdAndIsDeletedFalse(staffId)).thenReturn(Optional.of(manager));
+
+        syncService.syncCompletedTasksCount(staffId);
+
+        verify(ticketStepRepository, never()).countByAssignee_UserIdAndStatusInAndIsDeletedFalse(any(), any());
+        verify(userRepository, never()).save(any());
+    }
 }

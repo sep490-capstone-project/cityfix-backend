@@ -21,6 +21,11 @@ public class StaffAvailabilitySyncServiceImpl implements StaffAvailabilitySyncSe
             AssignmentStatus.IN_PROGRESS
     );
 
+    private static final List<AssignmentStatus> COMPLETED_ASSIGNMENT_STATUSES = List.of(
+            AssignmentStatus.RESOLVED,
+            AssignmentStatus.COMPLETED
+    );
+
     private final UserRepository userRepository;
     private final TicketStepRepository ticketStepRepository;
 
@@ -54,6 +59,25 @@ public class StaffAvailabilitySyncServiceImpl implements StaffAvailabilitySyncSe
                 .existsByAssignee_UserIdAndStatusInAndIsDeletedFalse(staffId, ACTIVE_ASSIGNMENT_STATUSES);
         if (!hasOtherActiveSteps && !Boolean.TRUE.equals(staff.getIsAvailable())) {
             staff.setIsAvailable(Boolean.TRUE);
+            userRepository.save(staff);
+        }
+    }
+
+    @Override
+    @Transactional
+    public void syncCompletedTasksCount(UUID staffId) {
+        if (staffId == null) {
+            return;
+        }
+        User staff = userRepository.findByUserIdAndIsDeletedFalse(staffId).orElse(null);
+        if (!isStaffUser(staff)) {
+            return;
+        }
+        long completedCount = ticketStepRepository
+                .countByAssignee_UserIdAndStatusInAndIsDeletedFalse(staffId, COMPLETED_ASSIGNMENT_STATUSES);
+        int normalizedCount = (int) Math.min(Integer.MAX_VALUE, Math.max(0L, completedCount));
+        if (!Integer.valueOf(normalizedCount).equals(staff.getCompletedTasksCount())) {
+            staff.setCompletedTasksCount(normalizedCount);
             userRepository.save(staff);
         }
     }

@@ -2,12 +2,14 @@ package com.cityfix.backend.repository;
 
 import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.enums.UserStatus;
+import com.cityfix.backend.repository.projection.SmartDispatchCandidateProjection;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -222,4 +224,98 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     @Query("SELECT UPPER(r.roleName), COUNT(u) FROM User u JOIN u.userProfile up JOIN up.role r WHERE u.isDeleted = false GROUP BY UPPER(r.roleName)")
     List<Object[]> countUsersGroupByRole();
+
+    @Query(value = """
+        SELECT u.user_id AS userId,
+               up.full_name AS fullName,
+               u.email AS email,
+               up.is_available AS isAvailable,
+               COALESCE(staff_load.active_steps_count, 0) AS activeStepsCount,
+               COALESCE(staff_load.monthly_completed_steps_count, 0) AS monthlyCompletedStepsCount,
+               COALESCE(up.completed_tasks_count, 0) AS completedTasksCount,
+               CASE WHEN up.last_login_location IS NOT NULL THEN ST_Y(up.last_login_location) ELSE NULL END AS lastLoginLatitude,
+               CASE WHEN up.last_login_location IS NOT NULL THEN ST_X(up.last_login_location) ELSE NULL END AS lastLoginLongitude,
+               CASE
+                   WHEN :hasLocation = true AND up.last_login_location IS NOT NULL
+                   THEN ST_Distance(
+                       up.last_login_location::geography,
+                       ST_SetSRID(ST_MakePoint(:ticketLng, :ticketLat), 4326)::geography
+                   )
+                   ELSE NULL
+               END AS distanceMeters
+        FROM user_account u
+        INNER JOIN user_profile up ON up.user_id = u.user_id
+        INNER JOIN role r ON r.role_id = up.role_id
+        LEFT JOIN (
+            SELECT ts.assignee_id,
+                   COUNT(*) FILTER (
+                       WHERE ts.assignment_status IN ('ASSIGNED', 'IN_PROGRESS')
+                         AND t.status NOT IN ('CANCELLED', 'REJECTED', 'COMPLETED')
+                   )::int AS active_steps_count,
+                   COUNT(*) FILTER (
+                       WHERE ts.assignment_status IN ('RESOLVED', 'COMPLETED')
+                         AND COALESCE(ts.completed_at, ts.updated_at) >= :monthStart
+                         AND COALESCE(ts.completed_at, ts.updated_at) < :nextMonthStart
+                   )::int AS monthly_completed_steps_count
+            FROM ticket_step ts
+            INNER JOIN ticket t ON t.ticket_id = ts.ticket_id
+            WHERE ts.is_deleted = false
+              AND ts.assignee_id IS NOT NULL
+            GROUP BY ts.assignee_id
+        ) staff_load ON staff_load.assignee_id = u.user_id
+        WHERE u.is_deleted = false
+          AND u.status = 'ACTIVE'
+          AND UPPER(TRIM(r.role_name)) IN ('STAFF', 'ROLE_STAFF')
+          AND up.is_available = true
+          AND EXISTS (
+              SELECT 1
+              FROM user_department ud
+              INNER JOIN department d ON d.department_id = ud.department_id
+              WHERE ud.user_id = u.user_id
+                AND ud.department_id = :departmentId
+                AND d.is_deleted = false
+          )
+          AND (
+              :filterBySpecialty = false
+              OR EXISTS (
+                  SELECT 1
+                  FROM staff_specialty ss
+                  INNER JOIN specialty sp ON sp.specialty_id = ss.specialty_id
+                  WHERE ss.staff_id = u.user_id
+                    AND ss.specialty_id = :requiredSpecialtyId
+                    AND sp.is_active = true
+                    AND sp.is_deleted = false
+              )
+          )
+          AND (
+              :hasExcludedStaff = false
+              OR u.user_id NOT IN (:excludedStaffIds)
+          )
+        ORDER BY COALESCE(staff_load.active_steps_count, 0) ASC,
+                 COALESCE(staff_load.monthly_completed_steps_count, 0) ASC,
+                 CASE
+                     WHEN :hasLocation = true AND up.last_login_location IS NOT NULL
+                     THEN ST_Distance(
+                         up.last_login_location::geography,
+                         ST_SetSRID(ST_MakePoint(:ticketLng, :ticketLat), 4326)::geography
+                     )
+                     ELSE NULL
+                 END ASC NULLS LAST,
+                 u.created_at ASC,
+                 u.user_id ASC
+        LIMIT :limit
+        """, nativeQuery = true)
+    List<SmartDispatchCandidateProjection> findSmartDispatchCandidates(
+            @Param("departmentId") UUID departmentId,
+            @Param("filterBySpecialty") boolean filterBySpecialty,
+            @Param("requiredSpecialtyId") UUID requiredSpecialtyId,
+            @Param("hasExcludedStaff") boolean hasExcludedStaff,
+            @Param("excludedStaffIds") Collection<UUID> excludedStaffIds,
+            @Param("hasLocation") boolean hasLocation,
+            @Param("ticketLat") double ticketLat,
+            @Param("ticketLng") double ticketLng,
+            @Param("monthStart") LocalDateTime monthStart,
+            @Param("nextMonthStart") LocalDateTime nextMonthStart,
+            @Param("limit") int limit
+    );
 }

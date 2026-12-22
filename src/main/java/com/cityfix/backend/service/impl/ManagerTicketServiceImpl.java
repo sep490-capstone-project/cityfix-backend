@@ -1494,7 +1494,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 ticketWorkflowEngine.handleStepCompletion(stepId);
                 step = ticketStepRepository.findById(stepId).orElse(step);
             } else if (staffAvailabilitySyncService != null && step.getAssignee() != null) {
-                staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(step.getAssignee().getUserId());
+                UUID assigneeId = step.getAssignee().getUserId();
+                staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(assigneeId);
+                staffAvailabilitySyncService.syncCompletedTasksCount(assigneeId);
             }
 
             Ticket updatedTicket = step.getTicket() != null ? step.getTicket() : ticket;
@@ -1545,6 +1547,10 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 if (ticketWorkflowEngine != null) {
                     ticketWorkflowEngine.handleStepCompletion(stepId);
                     step = ticketStepRepository.findById(stepId).orElse(step);
+                } else if (staffAvailabilitySyncService != null && step.getAssignee() != null) {
+                    UUID assigneeId = step.getAssignee().getUserId();
+                    staffAvailabilitySyncService.refreshAvailabilityOnStepFreed(assigneeId);
+                    staffAvailabilitySyncService.syncCompletedTasksCount(assigneeId);
                 }
 
                 Ticket updatedTicket = step.getTicket() != null ? step.getTicket() : ticket;
@@ -1613,6 +1619,8 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             if (isReopen && ticketWorkflowEngine != null) {
                 ticketWorkflowEngine.handleStepReopen(stepId, currentUser, normalizedNote);
                 step = ticketStepRepository.findById(stepId).orElse(step);
+            } else if (isReopen && staffAvailabilitySyncService != null && step.getAssignee() != null) {
+                staffAvailabilitySyncService.syncCompletedTasksCount(step.getAssignee().getUserId());
             }
         }
 
