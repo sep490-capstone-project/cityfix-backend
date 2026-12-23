@@ -4,11 +4,16 @@ import com.cityfix.backend.exception.AppException;
 import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.mapper.TicketHistoryMapper;
 import com.cityfix.backend.mapper.TicketStepMapper;
+import com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest;
 import com.cityfix.backend.model.dto.response.TicketStepResponse;
+import com.cityfix.backend.model.dto.response.TicketStepSubStepResponse;
+import com.cityfix.backend.model.entity.Department;
 import com.cityfix.backend.model.entity.Ticket;
 import com.cityfix.backend.model.entity.TicketHistory;
 import com.cityfix.backend.model.entity.TicketStep;
+import com.cityfix.backend.model.entity.TicketStepSubStep;
 import com.cityfix.backend.model.entity.User;
+import com.cityfix.backend.model.entity.UserDepartment;
 import com.cityfix.backend.model.enums.ActionType;
 import com.cityfix.backend.model.enums.AssignmentStatus;
 import com.cityfix.backend.model.enums.TicketStatus;
@@ -16,6 +21,8 @@ import com.cityfix.backend.repository.ResolutionEvidenceRepository;
 import com.cityfix.backend.repository.TicketHistoryRepository;
 import com.cityfix.backend.repository.TicketRepository;
 import com.cityfix.backend.repository.TicketStepRepository;
+import com.cityfix.backend.repository.TicketStepSubStepRepository;
+import com.cityfix.backend.repository.UserDepartmentRepository;
 import com.cityfix.backend.repository.UserRepository;
 import com.cityfix.backend.service.TicketService;
 import com.cityfix.backend.service.TicketStepService;
@@ -57,6 +64,8 @@ public class TicketStepServiceImpl implements TicketStepService {
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
     private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
+    private final TicketStepSubStepRepository ticketStepSubStepRepository;
+    private final UserDepartmentRepository userDepartmentRepository;
 
     private User getCurrentUser() {
         java.util.Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
@@ -74,7 +83,8 @@ public class TicketStepServiceImpl implements TicketStepService {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
         String roleName = currentUser.getRole().getRoleName();
-        if (!"STAFF".equalsIgnoreCase(roleName)) {
+        String normalizedRole = roleName != null ? roleName.trim().toUpperCase() : "";
+        if (!"STAFF".equals(normalizedRole) && !"ROLE_STAFF".equals(normalizedRole)) {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
         if (step.getAssignee() == null
@@ -146,6 +156,10 @@ public class TicketStepServiceImpl implements TicketStepService {
         validateStepNotOverdue(step);
 
         if (status == AssignmentStatus.RESOLVED) {
+            if (ticketStepSubStepRepository != null
+                    && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(stepId)) {
+                throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
+            }
             if (!resolutionEvidenceRepository.existsByTicketStep_Id(stepId)) {
                 throw new AppException(ErrorCode.EVIDENCE_REQUIRED);
             }
@@ -208,7 +222,11 @@ public class TicketStepServiceImpl implements TicketStepService {
             step = ticketStepRepository.findById(stepId).orElse(step);
         }
 
-        return ticketStepMapper.toTicketStepResponse(step);
+        TicketStepResponse response = ticketStepMapper.toTicketStepResponse(step);
+        if (response != null) {
+            enrichStepResponsesWithSubSteps(List.of(response));
+        }
+        return response;
     }
 
     @Override
@@ -228,7 +246,9 @@ public class TicketStepServiceImpl implements TicketStepService {
                         .thenComparing(TicketStep::getCreatedAt, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder()))
                         .thenComparing(TicketStep::getId, java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())))
                 .toList();
-        return ticketStepMapper.toTicketStepResponseList(sortedSteps);
+        List<TicketStepResponse> responses = ticketStepMapper.toTicketStepResponseList(sortedSteps);
+        enrichStepResponsesWithSubSteps(responses);
+        return responses;
     }
 
     @Override
@@ -322,5 +342,195 @@ public class TicketStepServiceImpl implements TicketStepService {
     @Transactional
     public List<ResolutionEvidenceResponse> submitEvidence(UUID stepId, List<MultipartFile> files, String resolutionNote) {
         return uploadEvidences(stepId, files, resolutionNote);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<TicketStepSubStepResponse> getSubStepsByTicketStepId(UUID stepId) {
+        TicketStep step = ticketStepRepository.findById(stepId)
+                .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
+
+        User currentUser = getCurrentUser();
+        validateSubStepViewPermission(step, currentUser);
+
+        if (ticketStepSubStepRepository == null) {
+            return java.util.Collections.emptyList();
+        }
+        List<TicketStepSubStep> subSteps = ticketStepSubStepRepository
+                .findByTicketStepIdOrderByOrderIndexAscCreatedAtAsc(stepId);
+        if (subSteps == null || subSteps.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        return subSteps.stream()
+                .map(this::toSubStepResponse)
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public TicketStepSubStepResponse updateSubStepCompletion(
+            UUID stepId,
+            UUID subStepId,
+            UpdateTicketStepSubStepRequest request
+    ) {
+        if (request == null || request.getIsCompleted() == null) {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, "Trạng thái hoàn thành (isCompleted) không được để trống");
+        }
+        if (ticketStepSubStepRepository == null) {
+            throw new AppException(ErrorCode.TICKET_STEP_SUB_STEP_NOT_FOUND);
+        }
+
+        TicketStepSubStep subStep = ticketStepSubStepRepository.findByIdWithTicketStepAndAssignee(subStepId)
+                .orElseThrow(() -> new AppException(ErrorCode.TICKET_STEP_SUB_STEP_NOT_FOUND));
+
+        TicketStep parentStep = subStep.getTicketStep();
+        if (parentStep == null || parentStep.isDeleted() || !stepId.equals(parentStep.getId())) {
+            throw new AppException(ErrorCode.TICKET_STEP_SUB_STEP_NOT_FOUND);
+        }
+
+        User currentUser = getCurrentUser();
+        validateStepPermission(parentStep, currentUser);
+
+        if (parentStep.getStatus() != AssignmentStatus.IN_PROGRESS) {
+            throw new AppException(
+                    ErrorCode.INVALID_STATUS_TRANSITION,
+                    "Chỉ có thể cập nhật checklist khi bước xử lý đang ở trạng thái IN_PROGRESS."
+            );
+        }
+
+        validateStepPrerequisites(parentStep);
+        validateStepNotOverdue(parentStep);
+
+        LocalDateTime now = LocalDateTime.now();
+        if (Boolean.TRUE.equals(request.getIsCompleted())) {
+            if (!subStep.isCompleted()) {
+                subStep.setCompleted(true);
+                subStep.setCompletedAt(now);
+                subStep.setCompletedBy(currentUser);
+            }
+        } else {
+            subStep.setCompleted(false);
+            subStep.setCompletedAt(null);
+            subStep.setCompletedBy(null);
+        }
+        subStep.setUpdatedAt(now);
+
+        TicketStepSubStep saved = ticketStepSubStepRepository.save(subStep);
+        return toSubStepResponse(saved != null ? saved : subStep);
+    }
+
+    private void validateSubStepViewPermission(TicketStep step, User currentUser) {
+        if (currentUser == null || currentUser.getRole() == null || currentUser.getRole().getRoleName() == null) {
+            throw new AppException(ErrorCode.FORBIDDEN);
+        }
+        String role = currentUser.getRole().getRoleName().trim().toUpperCase();
+        if ("ADMIN".equals(role) || "ROLE_ADMIN".equals(role)) {
+            return;
+        }
+        if ("MANAGER".equals(role) || "ROLE_MANAGER".equals(role)) {
+            managerDepartmentAccessValidator.validateStepAccess(currentUser, step, false);
+            return;
+        }
+        if ("STAFF".equals(role) || "ROLE_STAFF".equals(role)) {
+            if (step.getAssignee() != null && currentUser.getUserId() != null
+                    && currentUser.getUserId().equals(step.getAssignee().getUserId())) {
+                return;
+            }
+            java.util.Set<UUID> callerDeptIds = resolveUserDepartmentIds(currentUser);
+            java.util.Set<UUID> assigneeDeptIds = resolveUserDepartmentIds(step.getAssignee());
+            if (!callerDeptIds.isEmpty() && assigneeDeptIds.stream().anyMatch(callerDeptIds::contains)) {
+                return;
+            }
+            throw new AppException(ErrorCode.FORBIDDEN, "Bạn không có quyền xem checklist của bước xử lý này.");
+        }
+        throw new AppException(ErrorCode.FORBIDDEN);
+    }
+
+    private java.util.Set<UUID> resolveUserDepartmentIds(User user) {
+        if (user == null) {
+            return java.util.Collections.emptySet();
+        }
+        java.util.Set<UUID> deptIds = new java.util.LinkedHashSet<>();
+        if (user.getUserId() != null && userDepartmentRepository != null) {
+            List<Department> fromRepo = userDepartmentRepository.findDepartmentsByUserId(user.getUserId());
+            if (fromRepo != null) {
+                for (Department d : fromRepo) {
+                    if (d != null && !d.isDeleted() && d.getDepartmentId() != null) {
+                        deptIds.add(d.getDepartmentId());
+                    }
+                }
+            }
+        }
+        if (deptIds.isEmpty() && user.getUserDepartments() != null) {
+            try {
+                for (UserDepartment ud : user.getUserDepartments()) {
+                    if (ud != null && ud.getDepartment() != null && !ud.getDepartment().isDeleted()
+                            && ud.getDepartment().getDepartmentId() != null) {
+                        deptIds.add(ud.getDepartment().getDepartmentId());
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return deptIds;
+    }
+
+    private void enrichStepResponsesWithSubSteps(List<TicketStepResponse> responses) {
+        if (responses == null || responses.isEmpty() || ticketStepSubStepRepository == null) {
+            return;
+        }
+        List<UUID> stepIds = responses.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(TicketStepResponse::getId)
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        if (stepIds.isEmpty()) {
+            return;
+        }
+        List<TicketStepSubStep> allSubSteps = ticketStepSubStepRepository
+                .findByTicketStepIdInOrderByOrderIndexAscCreatedAtAsc(stepIds);
+        if (allSubSteps == null || allSubSteps.isEmpty()) {
+            return;
+        }
+        java.util.Map<UUID, List<TicketStepSubStepResponse>> grouped = new java.util.HashMap<>();
+        for (TicketStepSubStep ss : allSubSteps) {
+            if (ss != null && ss.getTicketStep() != null && ss.getTicketStep().getId() != null) {
+                grouped.computeIfAbsent(ss.getTicketStep().getId(), k -> new ArrayList<>())
+                        .add(toSubStepResponse(ss));
+            }
+        }
+        for (TicketStepResponse res : responses) {
+            if (res == null || res.getId() == null) {
+                continue;
+            }
+            List<TicketStepSubStepResponse> items = grouped.getOrDefault(res.getId(), java.util.Collections.emptyList());
+            res.setSubSteps(items);
+            res.setTotalSubSteps(items.size());
+            res.setCompletedSubSteps((int) items.stream().filter(TicketStepSubStepResponse::isCompleted).count());
+        }
+    }
+
+    private TicketStepSubStepResponse toSubStepResponse(TicketStepSubStep subStep) {
+        if (ticketStepMapper != null) {
+            TicketStepSubStepResponse mapped = ticketStepMapper.toTicketStepSubStepResponse(subStep);
+            if (mapped != null) {
+                return mapped;
+            }
+        }
+        if (subStep == null) {
+            return null;
+        }
+        return TicketStepSubStepResponse.builder()
+                .id(subStep.getId())
+                .ticketStepId(subStep.getTicketStep() != null ? subStep.getTicketStep().getId() : null)
+                .sourceSubStepId(subStep.getSourceSubStep() != null ? subStep.getSourceSubStep().getSubStepId() : null)
+                .title(subStep.getTitle())
+                .description(subStep.getDescription())
+                .orderIndex(subStep.getOrderIndex())
+                .isCompleted(subStep.isCompleted())
+                .completedAt(subStep.getCompletedAt())
+                .completedById(subStep.getCompletedBy() != null ? subStep.getCompletedBy().getUserId() : null)
+                .completedByName(subStep.getCompletedBy() != null ? subStep.getCompletedBy().getFullName() : null)
+                .build();
     }
 }

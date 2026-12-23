@@ -18,6 +18,7 @@ public interface WorkflowStepRepository extends JpaRepository<WorkflowStep, UUID
         SELECT DISTINCT ws FROM WorkflowStep ws
         JOIN FETCH ws.step s
         JOIN FETCH s.subCategory sc
+        JOIN FETCH sc.category c
         LEFT JOIN FETCH s.requiredSpecialty sp
         LEFT JOIN FETCH ws.dependsOn dep
         LEFT JOIN FETCH dep.step depStep
@@ -31,6 +32,7 @@ public interface WorkflowStepRepository extends JpaRepository<WorkflowStep, UUID
         JOIN FETCH ws.workflow w
         JOIN FETCH ws.step s
         JOIN FETCH s.subCategory sc
+        JOIN FETCH sc.category c
         LEFT JOIN FETCH s.requiredSpecialty sp
         LEFT JOIN FETCH ws.dependsOn dep
         LEFT JOIN FETCH dep.step depStep

@@ -67,6 +67,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
     private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
+    private final TicketStepSubStepRepository ticketStepSubStepRepository;
 
     private User getCurrentUser() {
         Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
@@ -793,6 +794,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
         Map<UUID, TicketStep> existingStepMap = ticket.getSteps().stream()
                 .filter(ts -> ts.getStep() != null)
                 .collect(Collectors.toMap(ts -> ts.getStep().getStepId(), Function.identity(), (a, b) -> a));
+        Set<UUID> newlyCreatedMasterStepIds = new HashSet<>();
 
         LocalDateTime now = LocalDateTime.now();
 
@@ -837,6 +839,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                     }
                 }
                 ticket.getSteps().add(ticketStep);
+                newlyCreatedMasterStepIds.add(stepReq.getStepId());
             }
         }
 
@@ -899,6 +902,15 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             List<TicketStep> copy = new ArrayList<>(savedSteps);
             ticket.getSteps().clear();
             ticket.getSteps().addAll(copy);
+        }
+        if (ticketWorkflowEngine != null && !newlyCreatedMasterStepIds.isEmpty()) {
+            List<TicketStep> newlyCreatedTicketSteps = ticket.getSteps().stream()
+                    .filter(Objects::nonNull)
+                    .filter(ts -> ts.getStep() != null && newlyCreatedMasterStepIds.contains(ts.getStep().getStepId()))
+                    .toList();
+            if (!newlyCreatedTicketSteps.isEmpty()) {
+                ticketWorkflowEngine.cloneSubStepsForTicketSteps(newlyCreatedTicketSteps);
+            }
         }
         if (staffAvailabilitySyncService != null) {
             Set<UUID> currentAssigneeIds = ticket.getSteps().stream()
@@ -1450,6 +1462,14 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
         }
 
         validateStepPrerequisites(step);
+
+        boolean isCompletingOrResolving = targetStatus == AssignmentStatus.COMPLETED
+                || (targetStatus == AssignmentStatus.RESOLVED && currentStatus != AssignmentStatus.COMPLETED);
+        if (isCompletingOrResolving
+                && ticketStepSubStepRepository != null
+                && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(stepId)) {
+            throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
+        }
 
         String normalizedNote = (note != null && !note.isBlank()) ? note.trim() : null;
         if (normalizedNote != null && normalizedNote.length() > 1000) {

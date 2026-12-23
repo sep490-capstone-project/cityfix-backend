@@ -381,6 +381,16 @@ public enum ErrorCode {
     ADMINISTRATIVE_BOUNDARY_NOT_FOUND(
             HttpStatus.NOT_FOUND,
             "Không tìm thấy ranh giới địa giới hành chính"
+    ),
+
+    TICKET_STEP_SUB_STEP_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy mục checklist của bước xử lý"
+    ),
+
+    SUB_STEPS_INCOMPLETE(
+            HttpStatus.BAD_REQUEST,
+            "Vui lòng hoàn thành tất cả các mục checklist trước khi hoàn tất bước xử lý"
     );
 
     private final HttpStatus status;

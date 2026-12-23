@@ -3,14 +3,22 @@ package com.cityfix.backend.mapper;
 import com.cityfix.backend.model.dto.request.UpdateTicketStepDeadlineRequest;
 import com.cityfix.backend.model.dto.request.UpdateTicketStepOrderRequest;
 import com.cityfix.backend.model.dto.response.TicketStepResponse;
+import com.cityfix.backend.model.dto.response.TicketStepSubStepResponse;
 import com.cityfix.backend.model.entity.TicketStep;
+import com.cityfix.backend.model.entity.TicketStepSubStep;
+import com.cityfix.backend.model.entity.User;
+import org.hibernate.Hibernate;
+import org.mapstruct.AfterMapping;
 import org.mapstruct.BeanMapping;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.MappingTarget;
 import org.mapstruct.NullValuePropertyMappingStrategy;
 
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Mapper(componentModel = "spring", uses = {EvidenceMapper.class})
@@ -22,9 +30,84 @@ public interface TicketStepMapper {
     @Mapping(target = "assigneeName", source = "assignee.fullName")
     @Mapping(target = "stepNumber", source = "stepNumber")
     @Mapping(target = "dependsOnStepIds", source = "dependsOn")
+    @Mapping(target = "subSteps", source = "subSteps")
+    @Mapping(target = "totalSubSteps", ignore = true)
+    @Mapping(target = "completedSubSteps", ignore = true)
     TicketStepResponse toTicketStepResponse(TicketStep ticketStep);
 
     List<TicketStepResponse> toTicketStepResponseList(List<TicketStep> ticketSteps);
+
+    default List<TicketStepSubStepResponse> mapSubSteps(List<TicketStepSubStep> subSteps) {
+        if (subSteps == null || !Hibernate.isInitialized(subSteps) || subSteps.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return subSteps.stream()
+                .filter(Objects::nonNull)
+                .sorted(Comparator
+                        .comparing(TicketStepSubStep::getOrderIndex, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(TicketStepSubStep::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
+                        .thenComparing(TicketStepSubStep::getId, Comparator.nullsLast(Comparator.naturalOrder())))
+                .map(this::toTicketStepSubStepResponse)
+                .toList();
+    }
+
+    default TicketStepSubStepResponse toTicketStepSubStepResponse(TicketStepSubStep subStep) {
+        if (subStep == null) {
+            return null;
+        }
+        UUID ticketStepId = subStep.getTicketStep() != null ? subStep.getTicketStep().getId() : null;
+        UUID sourceSubStepId = null;
+        if (subStep.getSourceSubStep() != null) {
+            try {
+                sourceSubStepId = subStep.getSourceSubStep().getSubStepId();
+            } catch (Exception ignored) {
+                sourceSubStepId = null;
+            }
+        }
+        UUID completedById = null;
+        String completedByName = null;
+        User completedBy = subStep.getCompletedBy();
+        if (completedBy != null) {
+            try {
+                completedById = completedBy.getUserId();
+                if (Hibernate.isInitialized(completedBy)) {
+                    completedByName = completedBy.getFullName();
+                }
+            } catch (Exception ignored) {
+                completedByName = null;
+            }
+        }
+        return TicketStepSubStepResponse.builder()
+                .id(subStep.getId())
+                .ticketStepId(ticketStepId)
+                .sourceSubStepId(sourceSubStepId)
+                .title(subStep.getTitle())
+                .description(subStep.getDescription())
+                .orderIndex(subStep.getOrderIndex())
+                .isCompleted(subStep.isCompleted())
+                .completedAt(subStep.getCompletedAt())
+                .completedById(completedById)
+                .completedByName(completedByName)
+                .build();
+    }
+
+    @AfterMapping
+    default void populateSubStepCounts(@MappingTarget TicketStepResponse response) {
+        if (response == null) {
+            return;
+        }
+        List<TicketStepSubStepResponse> items = response.getSubSteps();
+        if (items == null || items.isEmpty()) {
+            response.setSubSteps(Collections.emptyList());
+            response.setTotalSubSteps(0);
+            response.setCompletedSubSteps(0);
+            return;
+        }
+        int total = items.size();
+        int completed = (int) items.stream().filter(Objects::nonNull).filter(TicketStepSubStepResponse::isCompleted).count();
+        response.setTotalSubSteps(total);
+        response.setCompletedSubSteps(completed);
+    }
 
     default List<UUID> mapDependsOnToIds(java.util.Set<TicketStep> dependsOn) {
         if (dependsOn == null || dependsOn.isEmpty()) {
@@ -45,6 +128,7 @@ public interface TicketStepMapper {
     @Mapping(target = "stepNumber", ignore = true)
     @Mapping(target = "dependsOn", ignore = true)
     @Mapping(target = "dependentSteps", ignore = true)
+    @Mapping(target = "subSteps", ignore = true)
     @Mapping(target = "startedAt", ignore = true)
     @Mapping(target = "completedAt", ignore = true)
     @Mapping(target = "deadline", ignore = true)
@@ -67,6 +151,7 @@ public interface TicketStepMapper {
     @Mapping(target = "stepNumber", ignore = true)
     @Mapping(target = "dependsOn", ignore = true)
     @Mapping(target = "dependentSteps", ignore = true)
+    @Mapping(target = "subSteps", ignore = true)
     @Mapping(target = "startedAt", source = "startedAt")
     @Mapping(target = "completedAt", ignore = true)
     @Mapping(target = "deadline", source = "deadline")

@@ -34,6 +34,7 @@ public class AdminTicketServiceImpl implements AdminTicketService {
     private final RatingRepository ratingRepository;
     private final TicketVoteRepository ticketVoteRepository;
     private final RoutingRuleRepository routingRuleRepository;
+    private final TicketStepSubStepRepository ticketStepSubStepRepository;
 
     private final TicketMapper ticketMapper;
     private final TicketStepMapper ticketStepMapper;
@@ -130,6 +131,7 @@ public class AdminTicketServiceImpl implements AdminTicketService {
                         .thenComparing(TicketStep::getId, Comparator.nullsLast(Comparator.naturalOrder())))
                 .toList();
         List<TicketStepResponse> stepResponses = ticketStepMapper.toTicketStepResponseList(validSteps);
+        enrichStepResponsesWithSubSteps(stepResponses);
 
         List<TicketHistory> histories = ticketHistoryRepository.findByTicketTicketIdOrderByCreatedAtDesc(ticketId);
         List<TicketHistoryResponse> historyResponses = ticketHistoryMapper.toTicketHistoryResponseList(histories);
@@ -281,6 +283,47 @@ public class AdminTicketServiceImpl implements AdminTicketService {
                     }
                 }
             }
+        }
+    }
+
+    private void enrichStepResponsesWithSubSteps(List<TicketStepResponse> stepResponses) {
+        if (stepResponses == null || stepResponses.isEmpty() || ticketStepSubStepRepository == null) {
+            return;
+        }
+        List<UUID> stepIds = stepResponses.stream()
+                .filter(Objects::nonNull)
+                .map(TicketStepResponse::getId)
+                .filter(Objects::nonNull)
+                .toList();
+        if (stepIds.isEmpty()) {
+            return;
+        }
+        List<TicketStepSubStep> allSubSteps = ticketStepSubStepRepository
+                .findByTicketStepIdInOrderByOrderIndexAscCreatedAtAsc(stepIds);
+        if (allSubSteps == null || allSubSteps.isEmpty()) {
+            return;
+        }
+        Map<UUID, List<TicketStepSubStepResponse>> grouped = new HashMap<>();
+        for (TicketStepSubStep ss : allSubSteps) {
+            if (ss != null && ss.getTicketStep() != null && ss.getTicketStep().getId() != null) {
+                TicketStepSubStepResponse mapped = ticketStepMapper.toTicketStepSubStepResponse(ss);
+                if (mapped != null) {
+                    grouped.computeIfAbsent(ss.getTicketStep().getId(), k -> new ArrayList<>())
+                            .add(mapped);
+                }
+            }
+        }
+        for (TicketStepResponse res : stepResponses) {
+            if (res == null || res.getId() == null) {
+                continue;
+            }
+            List<TicketStepSubStepResponse> items = grouped.getOrDefault(res.getId(), Collections.emptyList());
+            res.setSubSteps(items);
+            res.setTotalSubSteps(items.size());
+            res.setCompletedSubSteps((int) items.stream()
+                    .filter(Objects::nonNull)
+                    .filter(TicketStepSubStepResponse::isCompleted)
+                    .count());
         }
     }
 

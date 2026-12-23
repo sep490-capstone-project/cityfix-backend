@@ -59,6 +59,10 @@ class TicketStepServiceImplTest {
     @Mock
     private com.cityfix.backend.service.impl.ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     @Mock
+    private com.cityfix.backend.repository.TicketStepSubStepRepository ticketStepSubStepRepository;
+    @Mock
+    private com.cityfix.backend.repository.UserDepartmentRepository userDepartmentRepository;
+    @Mock
     private SecurityContext securityContext;
 
     @InjectMocks
@@ -650,5 +654,211 @@ class TicketStepServiceImplTest {
                 .isEqualTo(ErrorCode.STEP_DEADLINE_EXCEEDED);
 
         verify(ticketStepRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateTicketStepStatus_resolvedWithIncompleteSubSteps_throwsSubStepsIncomplete")
+    void updateTicketStepStatus_resolvedWithIncompleteSubSteps_throwsSubStepsIncomplete() {
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
+        when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(stepId)).thenReturn(true);
+
+        assertThatThrownBy(() -> ticketStepService.updateTicketStepStatus(stepId, AssignmentStatus.RESOLVED))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SUB_STEPS_INCOMPLETE);
+
+        verify(ticketStepRepository, never()).save(any());
+        verify(ticketWorkflowEngine, never()).handleStepCompletion(any());
+    }
+
+    @Test
+    @DisplayName("updateSubStepCompletion_assigneeChecksTrue_setsCompletedTimestampAndUser")
+    void updateSubStepCompletion_assigneeChecksTrue_setsCompletedTimestampAndUser() {
+        mockCurrentUser(staffUser);
+        staffUser.setFullName("Đội Xử Lý A");
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        UUID subStepId = UUID.randomUUID();
+        TicketStepSubStep subStep = TicketStepSubStep.builder()
+                .id(subStepId)
+                .ticketStep(step)
+                .title("Đặt rào chắn an toàn")
+                .orderIndex(1)
+                .isCompleted(false)
+                .build();
+
+        when(ticketStepSubStepRepository.findByIdWithTicketStepAndAssignee(subStepId)).thenReturn(Optional.of(subStep));
+        when(ticketStepSubStepRepository.save(any(TicketStepSubStep.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        com.cityfix.backend.model.dto.response.TicketStepSubStepResponse response = ticketStepService.updateSubStepCompletion(
+                stepId,
+                subStepId,
+                com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest.builder().isCompleted(true).build()
+        );
+
+        assertThat(response.isCompleted()).isTrue();
+        assertThat(response.getCompletedAt()).isNotNull();
+        assertThat(response.getCompletedById()).isEqualTo(staffUser.getUserId());
+        assertThat(response.getCompletedByName()).isEqualTo("Đội Xử Lý A");
+        verify(ticketStepSubStepRepository).save(subStep);
+    }
+
+    @Test
+    @DisplayName("updateSubStepCompletion_assigneeUnchecksFalse_clearsCompletedTimestampAndUser")
+    void updateSubStepCompletion_assigneeUnchecksFalse_clearsCompletedTimestampAndUser() {
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        UUID subStepId = UUID.randomUUID();
+        TicketStepSubStep subStep = TicketStepSubStep.builder()
+                .id(subStepId)
+                .ticketStep(step)
+                .title("Đặt rào chắn an toàn")
+                .orderIndex(1)
+                .isCompleted(true)
+                .completedAt(java.time.LocalDateTime.now().minusMinutes(5))
+                .completedBy(staffUser)
+                .build();
+
+        when(ticketStepSubStepRepository.findByIdWithTicketStepAndAssignee(subStepId)).thenReturn(Optional.of(subStep));
+        when(ticketStepSubStepRepository.save(any(TicketStepSubStep.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        com.cityfix.backend.model.dto.response.TicketStepSubStepResponse response = ticketStepService.updateSubStepCompletion(
+                stepId,
+                subStepId,
+                com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest.builder().isCompleted(false).build()
+        );
+
+        assertThat(response.isCompleted()).isFalse();
+        assertThat(response.getCompletedAt()).isNull();
+        assertThat(response.getCompletedById()).isNull();
+    }
+
+    @Test
+    @DisplayName("updateSubStepCompletion_otherStaffNotAssignee_throwsForbidden")
+    void updateSubStepCompletion_otherStaffNotAssignee_throwsForbidden() {
+        mockCurrentUser(otherStaffUser);
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        UUID subStepId = UUID.randomUUID();
+        TicketStepSubStep subStep = TicketStepSubStep.builder()
+                .id(subStepId)
+                .ticketStep(step)
+                .title("Đặt rào chắn an toàn")
+                .orderIndex(1)
+                .build();
+
+        when(ticketStepSubStepRepository.findByIdWithTicketStepAndAssignee(subStepId)).thenReturn(Optional.of(subStep));
+
+        assertThatThrownBy(() -> ticketStepService.updateSubStepCompletion(
+                stepId,
+                subStepId,
+                com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest.builder().isCompleted(true).build()
+        ))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.FORBIDDEN);
+
+        verify(ticketStepSubStepRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateSubStepCompletion_subStepBelongsToDifferentStep_throwsNotFound")
+    void updateSubStepCompletion_subStepBelongsToDifferentStep_throwsNotFound() {
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        UUID subStepId = UUID.randomUUID();
+        TicketStepSubStep subStep = TicketStepSubStep.builder()
+                .id(subStepId)
+                .ticketStep(step)
+                .title("Đặt rào chắn an toàn")
+                .orderIndex(1)
+                .build();
+
+        when(ticketStepSubStepRepository.findByIdWithTicketStepAndAssignee(subStepId)).thenReturn(Optional.of(subStep));
+
+        assertThatThrownBy(() -> ticketStepService.updateSubStepCompletion(
+                UUID.randomUUID(),
+                subStepId,
+                com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest.builder().isCompleted(true).build()
+        ))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.TICKET_STEP_SUB_STEP_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("updateSubStepCompletion_parentStepNotInProgress_throwsInvalidStatusTransition")
+    void updateSubStepCompletion_parentStepNotInProgress_throwsInvalidStatusTransition() {
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.ASSIGNED);
+        UUID subStepId = UUID.randomUUID();
+        TicketStepSubStep subStep = TicketStepSubStep.builder()
+                .id(subStepId)
+                .ticketStep(step)
+                .title("Đặt rào chắn an toàn")
+                .orderIndex(1)
+                .build();
+
+        when(ticketStepSubStepRepository.findByIdWithTicketStepAndAssignee(subStepId)).thenReturn(Optional.of(subStep));
+
+        assertThatThrownBy(() -> ticketStepService.updateSubStepCompletion(
+                stepId,
+                subStepId,
+                com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest.builder().isCompleted(true).build()
+        ))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_STATUS_TRANSITION);
+    }
+
+    @Test
+    @DisplayName("getSubStepsByTicketStepId_assigneeAllowed_otherDepartmentStaffForbidden")
+    void getSubStepsByTicketStepId_assigneeAllowed_otherDepartmentStaffForbidden() {
+        mockCurrentUser(staffUser);
+        TicketStepSubStep ss1 = TicketStepSubStep.builder().id(UUID.randomUUID()).ticketStep(step).title("Mục 1").orderIndex(1).build();
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
+        when(ticketStepSubStepRepository.findByTicketStepIdOrderByOrderIndexAscCreatedAtAsc(stepId)).thenReturn(List.of(ss1));
+
+        List<com.cityfix.backend.model.dto.response.TicketStepSubStepResponse> result =
+                ticketStepService.getSubStepsByTicketStepId(stepId);
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getTitle()).isEqualTo("Mục 1");
+
+        // Staff thuộc phòng ban khác bị chặn 403
+        mockCurrentUser(otherStaffUser);
+        when(userDepartmentRepository.findDepartmentsByUserId(otherStaffUser.getUserId())).thenReturn(List.of(otherDepartment));
+        when(userDepartmentRepository.findDepartmentsByUserId(staffUser.getUserId())).thenReturn(List.of(department));
+
+        assertThatThrownBy(() -> ticketStepService.getSubStepsByTicketStepId(stepId))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.FORBIDDEN);
+    }
+
+    @Test
+    @DisplayName("updateSubStepCompletion_withRoleStaffPrefix_succeeds")
+    void updateSubStepCompletion_withRoleStaffPrefix_succeeds() {
+        staffUser.setRole(new Role(UUID.randomUUID(), " ROLE_STAFF "));
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        UUID subStepId = UUID.randomUUID();
+        TicketStepSubStep subStep = TicketStepSubStep.builder()
+                .id(subStepId)
+                .ticketStep(step)
+                .title("Kiểm tra an toàn")
+                .orderIndex(1)
+                .isCompleted(false)
+                .build();
+
+        when(ticketStepSubStepRepository.findByIdWithTicketStepAndAssignee(subStepId)).thenReturn(Optional.of(subStep));
+        when(ticketStepSubStepRepository.save(any(TicketStepSubStep.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        com.cityfix.backend.model.dto.response.TicketStepSubStepResponse response = ticketStepService.updateSubStepCompletion(
+                stepId,
+                subStepId,
+                com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest.builder().isCompleted(true).build()
+        );
+
+        assertThat(response.isCompleted()).isTrue();
+        assertThat(response.getCompletedById()).isEqualTo(staffUser.getUserId());
     }
 }

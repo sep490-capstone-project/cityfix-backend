@@ -1,6 +1,8 @@
 package com.cityfix.backend.service;
 
+import com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest;
 import com.cityfix.backend.model.dto.response.TicketStepResponse;
+import com.cityfix.backend.model.dto.response.TicketStepSubStepResponse;
 import com.cityfix.backend.model.enums.AssignmentStatus;
 
 import java.util.List;
@@ -18,4 +20,8 @@ public interface TicketStepService {
     List<com.cityfix.backend.model.dto.response.ResolutionEvidenceResponse> uploadEvidences(UUID stepId, List<org.springframework.web.multipart.MultipartFile> files, String resolutionNote);
 
     List<com.cityfix.backend.model.dto.response.ResolutionEvidenceResponse> submitEvidence(UUID stepId, List<org.springframework.web.multipart.MultipartFile> files, String resolutionNote);
+
+    List<TicketStepSubStepResponse> getSubStepsByTicketStepId(UUID stepId);
+
+    TicketStepSubStepResponse updateSubStepCompletion(UUID stepId, UUID subStepId, UpdateTicketStepSubStepRequest request);
 }
