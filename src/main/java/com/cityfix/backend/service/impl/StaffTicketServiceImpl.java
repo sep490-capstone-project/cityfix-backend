@@ -52,6 +52,7 @@ public class StaffTicketServiceImpl implements StaffTicketService {
     private final com.cityfix.backend.service.TicketWorkflowEngine ticketWorkflowEngine;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
     private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
+    private final TicketStepSubStepRepository ticketStepSubStepRepository;
 
     private static final Map<TicketStatus, Set<TicketStatus>> ALLOWED_TRANSITIONS = Map.of(
             TicketStatus.ASSIGNED, Set.of(TicketStatus.IN_PROGRESS, TicketStatus.REJECTED),
@@ -191,6 +192,11 @@ public class StaffTicketServiceImpl implements StaffTicketService {
 
             if (targetStatus == TicketStatus.RESOLVED || targetStatus == TicketStatus.COMPLETED) {
                 validateStepPrerequisites(targetStep);
+
+                if (ticketStepSubStepRepository != null
+                        && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(targetStep.getId())) {
+                    throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
+                }
 
                 if (!resolutionEvidenceRepository.existsByTicketStep_Id(targetStep.getId())) {
                     throw new AppException(ErrorCode.EVIDENCE_REQUIRED);

@@ -291,6 +291,7 @@ class ManagerTicketServiceImplTest {
         assertThat(ticket.getSteps().get(0).getAssignee()).isEqualTo(staffInDept);
         assertThat(ticket.getSteps().get(0).getStatus()).isEqualTo(com.cityfix.backend.model.enums.AssignmentStatus.IN_PROGRESS);
 
+        verify(ticketWorkflowEngine).cloneSubStepsForTicketSteps(argThat(steps -> steps != null && steps.size() == 1));
         verify(notificationService).createAndSendNotification(eq(ticket), any(), any(), any());
         verify(ticketHistoryRepository, atLeastOnce()).save(argThat(h ->
                 h != null

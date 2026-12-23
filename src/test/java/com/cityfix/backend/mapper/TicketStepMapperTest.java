@@ -72,5 +72,44 @@ class TicketStepMapperTest {
 
         assertThat(response).isNotNull();
         assertThat(response.getDependsOnStepIds()).isNotNull().isEmpty();
+        assertThat(response.getSubSteps()).isNotNull().isEmpty();
+        assertThat(response.getTotalSubSteps()).isEqualTo(0);
+        assertThat(response.getCompletedSubSteps()).isEqualTo(0);
+    }
+
+    @Test
+    @DisplayName("toTicketStepResponse_mapsSubStepsSortedByOrderIndexAndComputesCounts")
+    void toTicketStepResponse_mapsSubStepsSortedByOrderIndexAndComputesCounts() {
+        User staff = User.builder().userId(UUID.randomUUID()).fullName("Đội Xử Lý").build();
+        TicketStep currentStep = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .status(AssignmentStatus.IN_PROGRESS)
+                .build();
+
+        com.cityfix.backend.model.entity.TicketStepSubStep second = com.cityfix.backend.model.entity.TicketStepSubStep.builder()
+                .id(UUID.randomUUID())
+                .ticketStep(currentStep)
+                .title("Dọn hiện trường")
+                .orderIndex(2)
+                .isCompleted(false)
+                .build();
+        com.cityfix.backend.model.entity.TicketStepSubStep first = com.cityfix.backend.model.entity.TicketStepSubStep.builder()
+                .id(UUID.randomUUID())
+                .ticketStep(currentStep)
+                .title("Đặt rào chắn")
+                .orderIndex(1)
+                .isCompleted(true)
+                .completedBy(staff)
+                .completedAt(java.time.LocalDateTime.now())
+                .build();
+        currentStep.setSubSteps(java.util.List.of(second, first));
+
+        TicketStepResponse response = ticketStepMapper.toTicketStepResponse(currentStep);
+
+        assertThat(response.getTotalSubSteps()).isEqualTo(2);
+        assertThat(response.getCompletedSubSteps()).isEqualTo(1);
+        assertThat(response.getSubSteps()).extracting(com.cityfix.backend.model.dto.response.TicketStepSubStepResponse::getTitle)
+                .containsExactly("Đặt rào chắn", "Dọn hiện trường");
+        assertThat(response.getSubSteps().get(0).getCompletedByName()).isEqualTo("Đội Xử Lý");
     }
 }

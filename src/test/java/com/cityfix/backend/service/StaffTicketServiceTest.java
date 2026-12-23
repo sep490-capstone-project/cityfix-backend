@@ -71,6 +71,8 @@ public class StaffTicketServiceTest {
     @Mock
     private com.cityfix.backend.service.TicketWorkflowEngine ticketWorkflowEngine;
     @Mock
+    private TicketStepSubStepRepository ticketStepSubStepRepository;
+    @Mock
     private SecurityContext securityContext;
 
     @InjectMocks
@@ -660,5 +662,29 @@ public class StaffTicketServiceTest {
         verify(userDepartmentRepository, atLeastOnce()).findDepartmentsByUserId(detachedStaff.getUserId());
         verify(userDepartmentRepository, atLeastOnce()).findDepartmentsByUserId(colleagueAssignee.getUserId());
         verify(detachedStaff, never()).getUserDepartments();
+    }
+
+    @Test
+    @DisplayName("updateTicketStatus_resolvedStepWithIncompleteSubSteps_throwsSubStepsIncomplete")
+    void updateTicketStatus_resolvedStepWithIncompleteSubSteps_throwsSubStepsIncomplete() {
+        setupSecurityContext();
+        setupActiveAssignment();
+        TicketStep targetStep = ticket.getSteps().get(0);
+        targetStep.setStatus(AssignmentStatus.IN_PROGRESS);
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
+
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(targetStep.getId())).thenReturn(true);
+
+        UpdateStaffTicketStatusRequest request = new UpdateStaffTicketStatusRequest();
+        request.setStepId(targetStep.getId());
+
+        assertThatThrownBy(() -> staffTicketService.updateTicketStatus(ticketId, TicketStatus.RESOLVED, request))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SUB_STEPS_INCOMPLETE);
+
+        verify(ticketStepRepository, never()).save(any());
+        verify(ticketWorkflowEngine, never()).handleStepCompletion(any());
     }
 }
