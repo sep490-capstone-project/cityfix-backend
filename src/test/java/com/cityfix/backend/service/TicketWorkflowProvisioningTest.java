@@ -586,4 +586,28 @@ class TicketWorkflowProvisioningTest {
         assertThat(completedSubStep2.getCompletedBy()).isNull();
         verify(ticketStepSubStepRepository).saveAll(List.of(completedSubStep1, completedSubStep2));
     }
+
+    @Test
+    @DisplayName("handleStepCompletion_withIncompleteSubSteps_throwsSubStepsIncompleteAndDoesNotUnlockDownstream")
+    void handleStepCompletion_withIncompleteSubSteps_throwsSubStepsIncompleteAndDoesNotUnlockDownstream() {
+        Ticket ticket = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).build();
+        TicketStep ts1 = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(stepCutPower)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .dependsOn(new HashSet<>())
+                .build();
+
+        when(ticketStepRepository.findById(ts1.getId())).thenReturn(Optional.of(ts1));
+        when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(ts1.getId())).thenReturn(true);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> workflowEngine.handleStepCompletion(ts1.getId()))
+                .isInstanceOf(com.cityfix.backend.exception.AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(com.cityfix.backend.exception.ErrorCode.SUB_STEPS_INCOMPLETE);
+
+        verify(ticketRepository, never()).lockTicketRowById(any());
+        verify(ticketStepRepository, never()).save(any());
+    }
 }

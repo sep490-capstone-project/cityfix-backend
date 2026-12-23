@@ -295,6 +295,19 @@ public class StaffTicketServiceImpl implements StaffTicketService {
                 throw new AppException(ErrorCode.FORBIDDEN);
             }
 
+            if (ticketStepSubStepRepository != null) {
+                List<UUID> activeStepIds = steps.stream()
+                        .filter(Objects::nonNull)
+                        .filter(s -> !s.isDeleted() && s.getStatus() != AssignmentStatus.CANCELLED)
+                        .map(TicketStep::getId)
+                        .filter(Objects::nonNull)
+                        .toList();
+                if (!activeStepIds.isEmpty()
+                        && ticketStepSubStepRepository.existsByTicketStep_IdInAndIsCompletedFalse(activeStepIds)) {
+                    throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
+                }
+            }
+
             ticket.setStatus(targetStatus);
             ticket = ticketRepository.save(ticket);
 

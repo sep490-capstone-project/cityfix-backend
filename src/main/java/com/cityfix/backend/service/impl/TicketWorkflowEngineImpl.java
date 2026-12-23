@@ -89,6 +89,11 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
         TicketStep completedStep = ticketStepRepository.findById(stepId)
                 .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
 
+        if (ticketStepSubStepRepository != null
+                && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(stepId)) {
+            throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
+        }
+
         UUID ticketId = completedStep.getTicket().getTicketId();
 
         // Flush pending step changes before acquiring row lock and refreshing parent ticket

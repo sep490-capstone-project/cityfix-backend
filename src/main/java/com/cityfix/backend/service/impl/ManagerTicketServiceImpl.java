@@ -67,6 +67,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
     private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
+    private final TicketStepSubStepRepository ticketStepSubStepRepository;
 
     private User getCurrentUser() {
         Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
@@ -1461,6 +1462,14 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
         }
 
         validateStepPrerequisites(step);
+
+        boolean isCompletingOrResolving = targetStatus == AssignmentStatus.COMPLETED
+                || (targetStatus == AssignmentStatus.RESOLVED && currentStatus != AssignmentStatus.COMPLETED);
+        if (isCompletingOrResolving
+                && ticketStepSubStepRepository != null
+                && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(stepId)) {
+            throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
+        }
 
         String normalizedNote = (note != null && !note.isBlank()) ? note.trim() : null;
         if (normalizedNote != null && normalizedNote.length() > 1000) {

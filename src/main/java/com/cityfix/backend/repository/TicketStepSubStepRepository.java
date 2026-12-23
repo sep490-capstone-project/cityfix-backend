@@ -53,6 +53,8 @@ public interface TicketStepSubStepRepository extends JpaRepository<TicketStepSub
 
     boolean existsByTicketStep_IdAndIsCompletedFalse(UUID ticketStepId);
 
+    boolean existsByTicketStep_IdInAndIsCompletedFalse(Collection<UUID> ticketStepIds);
+
     @Query("""
         SELECT DISTINCT tsss.ticketStep.id FROM TicketStepSubStep tsss
         WHERE tsss.ticketStep.id IN :ticketStepIds

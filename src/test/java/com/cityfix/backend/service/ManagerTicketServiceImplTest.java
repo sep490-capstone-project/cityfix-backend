@@ -86,6 +86,8 @@ class ManagerTicketServiceImplTest {
     @Mock
     private StaffDeadlineViolationService staffDeadlineViolationService;
     @Mock
+    private TicketStepSubStepRepository ticketStepSubStepRepository;
+    @Mock
     private SecurityContext securityContext;
 
     @InjectMocks
@@ -2585,5 +2587,36 @@ class ManagerTicketServiceImplTest {
 
         verify(notificationService).notifyStepStarted(eq(step), eq(staffUser));
         verify(notificationService).notifyStepUnlockedForStaff(eq(step), isNull());
+    }
+
+    @Test
+    @DisplayName("updateResolvedTicketStepStatus_toCompletedOrResolvedWithIncompleteSubSteps_throwsSubStepsIncomplete")
+    void updateResolvedTicketStepStatus_toCompletedOrResolvedWithIncompleteSubSteps_throwsSubStepsIncomplete() {
+        mockCurrentUser(managerUser);
+        UUID stepId = UUID.randomUUID();
+        TicketStep step = TicketStep.builder()
+                .id(stepId)
+                .ticket(ticket)
+                .step(Step.builder().stepId(UUID.randomUUID()).stepName("Bước 1").build())
+                .assignee(staffUser)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .dependsOn(new HashSet<>())
+                .build();
+
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
+        when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(stepId)).thenReturn(true);
+
+        assertThatThrownBy(() -> managerTicketService.updateResolvedTicketStepStatus(stepId, AssignmentStatus.COMPLETED, null))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SUB_STEPS_INCOMPLETE);
+
+        assertThatThrownBy(() -> managerTicketService.updateResolvedTicketStepStatus(stepId, AssignmentStatus.RESOLVED, null))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SUB_STEPS_INCOMPLETE);
+
+        verify(ticketStepRepository, never()).save(any());
+        verify(ticketWorkflowEngine, never()).handleStepCompletion(any());
     }
 }

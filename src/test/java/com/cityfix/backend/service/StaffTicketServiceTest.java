@@ -687,4 +687,28 @@ public class StaffTicketServiceTest {
         verify(ticketStepRepository, never()).save(any());
         verify(ticketWorkflowEngine, never()).handleStepCompletion(any());
     }
+
+    @Test
+    @DisplayName("updateTicketStatus_directTicketCloseWithIncompleteSubSteps_throwsSubStepsIncomplete")
+    void updateTicketStatus_directTicketCloseWithIncompleteSubSteps_throwsSubStepsIncomplete() {
+        setupSecurityContext();
+        setupActiveAssignment();
+        TicketStep targetStep = ticket.getSteps().get(0);
+        targetStep.setStatus(AssignmentStatus.RESOLVED);
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
+
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        when(ticketStepSubStepRepository.existsByTicketStep_IdInAndIsCompletedFalse(List.of(targetStep.getId())))
+                .thenReturn(true);
+
+        UpdateStaffTicketStatusRequest request = new UpdateStaffTicketStatusRequest();
+        request.setStepId(null);
+
+        assertThatThrownBy(() -> staffTicketService.updateTicketStatus(ticketId, TicketStatus.RESOLVED, request))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SUB_STEPS_INCOMPLETE);
+
+        verify(ticketRepository, never()).save(any());
+    }
 }
