@@ -8,6 +8,7 @@ import com.cityfix.backend.mapper.SubCategoryMapper;
 import com.cityfix.backend.mapper.TicketHistoryMapper;
 import com.cityfix.backend.mapper.TicketMapper;
 import com.cityfix.backend.mapper.TicketStepMapper;
+import com.cityfix.backend.model.dto.WorkflowDispatchPlan;
 import com.cityfix.backend.model.dto.request.*;
 import com.cityfix.backend.model.dto.response.DuplicateTicketResponse;
 import com.cityfix.backend.model.dto.response.ImageUploadResponse;
@@ -91,6 +92,7 @@ public class TicketServiceImpl implements TicketService {
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
     private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
+    private final com.cityfix.backend.service.TicketWorkflowEngine ticketWorkflowEngine;
 
     private static final List<String> ALLOWED_IMAGE_MIME_TYPES = List.of(
             "image/jpeg",
@@ -208,63 +210,6 @@ public class TicketServiceImpl implements TicketService {
         }
     }
 
-    private void createOrUpdateTicketStep(Ticket ticket, Step step, User assignee, AssignmentStatus status) {
-        createOrUpdateTicketStep(ticket, step, assignee, status, null, null);
-    }
-
-    private void createOrUpdateTicketStep(Ticket ticket, Step step, User assignee, AssignmentStatus status, LocalDateTime deadline) {
-        createOrUpdateTicketStep(ticket, step, assignee, status, null, deadline);
-    }
-
-    private void createOrUpdateTicketStep(Ticket ticket, Step step, User assignee, AssignmentStatus status, LocalDateTime startedAt, LocalDateTime deadline) {
-        if (ticket.getSteps() == null) {
-            ticket.setSteps(new ArrayList<>());
-        }
-        TicketStep existingStep = ticket.getSteps().stream()
-                .filter(ts -> ts.getStep() != null && step.getStepId().equals(ts.getStep().getStepId()))
-                .findFirst()
-                .orElse(null);
-
-        if (existingStep != null) {
-            UUID previousAssigneeId = existingStep.getAssignee() != null ? existingStep.getAssignee().getUserId() : null;
-            existingStep.setAssignee(assignee);
-            existingStep.setStatus(status);
-            if (startedAt != null) {
-                existingStep.setStartedAt(startedAt);
-            }
-            if (deadline != null) {
-                existingStep.setDeadline(deadline);
-            }
-            ticketStepRepository.save(existingStep);
-            syncStaffAvailabilityOnAssignment(previousAssigneeId, assignee, status);
-        } else {
-            TicketStep ts = ticketStepMapper.toTicketStepWithTimeline(ticket, step, assignee, status, startedAt, deadline, null);
-            if (ts == null) {
-                ts = ticketStepMapper.toTicketStep(ticket, step, assignee, status);
-            }
-            if (ts == null) {
-                ts = TicketStep.builder()
-                        .ticket(ticket)
-                        .step(step)
-                        .assignee(assignee)
-                        .status(status)
-                        .startedAt(startedAt)
-                        .deadline(deadline)
-                        .build();
-            } else {
-                if (startedAt != null) {
-                    ts.setStartedAt(startedAt);
-                }
-                if (deadline != null) {
-                    ts.setDeadline(deadline);
-                }
-            }
-            ticketStepRepository.save(ts);
-            ticket.getSteps().add(ts);
-            syncStaffAvailabilityOnAssignment(null, assignee, status);
-        }
-    }
-
     private void syncStaffAvailabilityOnAssignment(UUID previousAssigneeId, User newAssignee, AssignmentStatus status) {
         if (staffAvailabilitySyncService == null) {
             return;
@@ -306,188 +251,6 @@ public class TicketServiceImpl implements TicketService {
         }
     }
 
-    /**
-     * Bóc tách an toàn Province hoặc Ward từ chuỗi địa chỉ sự cố theo chuẩn Việt Nam.
-     * Chuỗi địa chỉ chuẩn: "Số nhà, Đường, Phường/Xã, Quận/Huyện, Tỉnh/Thành phố"
-     *
-     * @param address Chuỗi địa chỉ sự cố từ request
-     * @param type    "PROVINCE" hoặc "WARD"
-     * @return Tên địa phương tương ứng hoặc null nếu không thể bóc tách
-     */
-    private String extractLocationFromAddress(String address, String type) {
-        if (address == null || address.isBlank()) {
-            return null;
-        }
-
-        String[] parts = address.split(",");
-        for (int i = 0; i < parts.length; i++) {
-            parts[i] = parts[i].trim();
-        }
-
-        int length = parts.length;
-        if (length == 0) {
-            return null;
-        }
-
-        if ("PROVINCE".equalsIgnoreCase(type)) {
-            // Theo chuẩn Việt Nam: Tỉnh/Thành phố luôn nằm ở thành phần cuối cùng
-            String province = parts[length - 1];
-            return province.isEmpty() ? null : province;
-        } else if ("WARD".equalsIgnoreCase(type)) {
-            // Ưu tiên tìm thành phần có tiền tố Phường/P./Xã/Thị trấn rõ ràng (hỗ trợ cả địa chỉ 3 cấp và 2 cấp)
-            for (int i = length - 2; i >= 0; i--) {
-                if (parts[i].matches("(?iu)^(phường\\s+|p\\.\\s*|xã\\s+|thị\\s+trấn\\s+|tt\\.\\s*).*")) {
-                    return parts[i];
-                }
-            }
-            // Chuẩn 4-5 thành phần: "..., Phường/Xã, Quận/Huyện, Tỉnh/Thành phố" -> (length - 3)
-            if (length >= 3) {
-                String ward = parts[length - 3];
-                return ward.isEmpty() ? null : ward;
-            } else if (length == 2) {
-                // Rút gọn: "Phường/Xã, Tỉnh/Thành phố" -> parts[0]
-                String ward = parts[0];
-                return ward.isEmpty() ? null : ward;
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Chuẩn hóa tên Tỉnh/Thành phố hoặc Phường/Xã/Thị trấn:
-     * Loại bỏ khoảng trắng thừa và các tiền tố hành chính phổ biến
-     * ("TP.", "Thành phố", "Tỉnh", "Phường", "P.", "Xã", "Thị trấn")
-     * trước khi đối chiếu với RoutingRule.
-     */
-    private String normalizeLocationName(String rawName, String type) {
-        if (rawName == null) {
-            return null;
-        }
-        String cleaned = rawName.trim().replaceAll("\\s+", " ");
-        if (cleaned.isEmpty()) {
-            return null;
-        }
-        if ("PROVINCE".equalsIgnoreCase(type)) {
-            cleaned = cleaned.replaceFirst("(?iu)^(thành\\s+phố|tp\\.|tp|tỉnh)\\s*", "").trim();
-            if ("HCM".equalsIgnoreCase(cleaned) || "TPHCM".equalsIgnoreCase(cleaned)) {
-                cleaned = "Hồ Chí Minh";
-            }
-        } else if ("WARD".equalsIgnoreCase(type)) {
-            cleaned = cleaned.replaceFirst("(?iu)^(phường\\s+|p\\.\\s*|xã\\s+|thị\\s+trấn\\s+|tt\\.\\s*)", "").trim();
-        } else {
-            cleaned = cleaned.replaceFirst("(?iu)^(thành\\s+phố\\s+|tỉnh\\s+|tp\\.\\s*|tp\\s+|phường\\s+|p\\.\\s*|xã\\s+|thị\\s+trấn\\s+|tt\\.\\s*)", "").trim();
-        }
-        return cleaned.replaceAll("\\s+", " ").trim();
-    }
-
-    /**
-     * Tìm kiếm nhân viên đại diện (active staff) cho phòng ban:
-     * Ưu tiên tìm ở bảng chính (user_account.department_id), nếu không có sẽ fallback sang bảng phụ (user_department).
-     */
-    private Optional<User> findRepresentativeStaffForDepartment(UUID departmentId) {
-        if (departmentId == null) {
-            return Optional.empty();
-        }
-        Optional<User> primaryStaff = userRepository.findRepresentativeStaffByDepartmentId(departmentId);
-        if (primaryStaff.isPresent()) {
-            return primaryStaff;
-        }
-        if (userDepartmentRepository != null) {
-            List<User> secondaryStaffs = userDepartmentRepository.findActiveStaffByDepartmentId(departmentId);
-            if (secondaryStaffs != null && !secondaryStaffs.isEmpty()) {
-                return secondaryStaffs.stream()
-                        .filter(Objects::nonNull)
-                        .findFirst();
-            }
-        }
-        return Optional.empty();
-    }
-
-    /**
-     * Tìm kiếm RoutingRule phù hợp cho Category, Tỉnh/Thành phố và Phường/Xã
-     * kết hợp cả so khớp chính xác và so khớp chuẩn hóa linh hoạt.
-     */
-    private Optional<RoutingRule> findMatchingRoutingRule(UUID categoryId, String province, String ward, String rawAddress) {
-        Optional<RoutingRule> ruleOpt = Optional.empty();
-        if (province != null && ward != null) {
-            ruleOpt = routingRuleRepository.findByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(
-                    categoryId, province, ward);
-        }
-        if (ruleOpt.isPresent()) {
-            return ruleOpt;
-        }
-
-        String normProvince = normalizeLocationName(province, "PROVINCE");
-        String normWard = normalizeLocationName(ward, "WARD");
-        String lowerAddress = rawAddress != null ? rawAddress.trim().replaceAll("\\s+", " ").toLowerCase() : "";
-
-        List<RoutingRule> categoryRules = routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(categoryId);
-        if (categoryRules != null && !categoryRules.isEmpty()) {
-            // 1. So khớp chuẩn hóa cả Tỉnh/Thành phố và Phường/Xã
-            if (normProvince != null && !normProvince.isEmpty() && normWard != null && !normWard.isEmpty()) {
-                ruleOpt = categoryRules.stream()
-                        .filter(r -> r != null && !r.isDeleted() && r.getDepartment() != null)
-                        .filter(r -> r.getProvince() != null && !r.getProvince().isBlank()
-                                && r.getWard() != null && !r.getWard().isBlank())
-                        .filter(r -> {
-                            String ruleProvince = normalizeLocationName(r.getProvince(), "PROVINCE");
-                            String ruleWard = normalizeLocationName(r.getWard(), "WARD");
-                            return normProvince.equalsIgnoreCase(ruleProvince)
-                                    && normWard.equalsIgnoreCase(ruleWard);
-                        })
-                        .findFirst();
-                if (ruleOpt.isPresent()) {
-                    return ruleOpt;
-                }
-            }
-
-            // 2. Đối chiếu chuẩn hóa trực tiếp trên chuỗi địa chỉ (trường hợp địa chỉ không chuẩn dấu phẩy)
-            if (!lowerAddress.isEmpty()) {
-                ruleOpt = categoryRules.stream()
-                        .filter(r -> r != null && !r.isDeleted() && r.getDepartment() != null)
-                        .filter(r -> r.getProvince() != null && !r.getProvince().isBlank()
-                                && r.getWard() != null && !r.getWard().isBlank())
-                        .filter(r -> {
-                            String ruleProvince = normalizeLocationName(r.getProvince(), "PROVINCE");
-                            String ruleWard = normalizeLocationName(r.getWard(), "WARD");
-                            boolean provMatch = (ruleProvince != null && !ruleProvince.isEmpty() && lowerAddress.contains(ruleProvince.toLowerCase()))
-                                    || (normProvince != null && normProvince.equalsIgnoreCase(ruleProvince));
-                            boolean wardMatch = (ruleWard != null && !ruleWard.isEmpty() && lowerAddress.contains(ruleWard.toLowerCase()))
-                                    || (normWard != null && normWard.equalsIgnoreCase(ruleWard));
-                            return provMatch && wardMatch;
-                        })
-                        .findFirst();
-                if (ruleOpt.isPresent()) {
-                    return ruleOpt;
-                }
-            }
-        }
-
-        // 3. Fallback cấp Tỉnh/Thành phố (ward = null)
-        if (province != null) {
-            ruleOpt = routingRuleRepository.findByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(
-                    categoryId, province, null);
-            if (ruleOpt.isPresent()) {
-                return ruleOpt;
-            }
-        }
-
-        if (categoryRules != null && !categoryRules.isEmpty() && normProvince != null && !normProvince.isEmpty()) {
-            ruleOpt = categoryRules.stream()
-                    .filter(r -> r != null && !r.isDeleted() && r.getDepartment() != null)
-                    .filter(r -> r.getProvince() != null && !r.getProvince().isBlank()
-                            && (r.getWard() == null || r.getWard().isBlank()))
-                    .filter(r -> {
-                        String ruleProvince = normalizeLocationName(r.getProvince(), "PROVINCE");
-                        return normProvince.equalsIgnoreCase(ruleProvince);
-                    })
-                    .findFirst();
-        }
-
-        return ruleOpt;
-    }
-
     @Override
     @Transactional
     public TicketResponse createTicket(CreateTicketRequest request) {
@@ -519,54 +282,17 @@ public class TicketServiceImpl implements TicketService {
         boolean isDangerous = (request.getPriority() == com.cityfix.backend.model.enums.Priority.HIGH || request.getPriority() == com.cityfix.backend.model.enums.Priority.MEDIUM);
         boolean isAiUncertain = (request.getConfidenceScore() != null && request.getConfidenceScore() < 70.0);
         boolean needsReview = isDangerous || isAiUncertain;
-        boolean isMultiSubCategory = subCategories.size() > 1;
-        boolean finalNeedsReview = needsReview || isMultiSubCategory;
+        boolean finalNeedsReview = needsReview;
 
-        // Auto-Routing Engine lookup: Ưu tiên Tọa độ GPS (PostGIS) -> Fallback Address
-        Department assignedDepartment = null;
-        User autoStaff = null;
-
+        // Auto-Routing Engine (Giai đoạn 4): Khớp Workflow mẫu (đơn & đa SubCategory) + PostGIS Jurisdiction + Smart Dispatch
+        WorkflowDispatchPlan workflowPlan = null;
         if (!finalNeedsReview && !subCategories.isEmpty()) {
-            Category singleCategory = subCategories.get(0).getCategory();
-            if (singleCategory != null) {
-                String province = null;
-                String ward = null;
-
-                // Ưu tiên 1: Tra cứu địa giới hành chính bằng PostGIS từ tọa độ GPS
-                if (request.getLatitude() != null && request.getLongitude() != null) {
-                    LocationBoundary boundary = locationService.getBoundaryFromCoordinates(
-                            request.getLatitude(), request.getLongitude()
-                    );
-                    if (boundary != null) {
-                        province = boundary.getProvince();
-                        ward = boundary.getWard();
-                    }
-                }
-
-                // Ưu tiên 2 (Fallback): Bóc tách từ chuỗi Address nếu chưa xác định được từ GPS
-                if (province == null || ward == null) {
-                    if (province == null) {
-                        province = extractLocationFromAddress(request.getAddress(), "PROVINCE");
-                    }
-                    if (ward == null) {
-                        ward = extractLocationFromAddress(request.getAddress(), "WARD");
-                    }
-                }
-
-                Optional<RoutingRule> ruleOpt = findMatchingRoutingRule(
-                        singleCategory.getCategoryId(), province, ward, request.getAddress());
-
-                if (ruleOpt.isPresent()) {
-                    assignedDepartment = ruleOpt.get().getDepartment();
-                }
+            if (ticketWorkflowEngine != null) {
+                workflowPlan = ticketWorkflowEngine.prepareWorkflowDispatchPlan(
+                        subCategories, location, request.getAddress()
+                );
             }
-
-            if (assignedDepartment != null) {
-                autoStaff = findRepresentativeStaffForDepartment(assignedDepartment.getDepartmentId()).orElse(null);
-            }
-
-            // Nếu không tìm thấy department hoặc không tìm thấy staff -> chuyển sang duyệt thủ công
-            if (assignedDepartment == null || autoStaff == null) {
+            if (workflowPlan == null || !workflowPlan.isMatched()) {
                 finalNeedsReview = true;
             }
         }
@@ -579,7 +305,6 @@ public class TicketServiceImpl implements TicketService {
         }
         ticket = ticketRepository.save(ticket);
 
-        LocalDateTime currentStart = ticket.getCreatedAt() != null ? ticket.getCreatedAt() : LocalDateTime.now();
         for (SubCategory subCat : subCategories) {
             TicketSubCategory tsc = TicketSubCategory.builder()
                     .ticket(ticket)
@@ -587,26 +312,17 @@ public class TicketServiceImpl implements TicketService {
                     .build();
             ticketSubCategoryRepository.save(tsc);
             ticket.getSubCategories().add(tsc);
+        }
 
-            // Persist corresponding TicketStep rows with autoStaff
-            if (!finalNeedsReview && autoStaff != null) {
-                List<Step> steps = stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subCat.getSubCategoryId());
-                for (Step s : steps) {
-                    LocalDateTime stepStart = currentStart;
-                    LocalDateTime stepDeadline = null;
-                    if (s.getDuration() != null && s.getDuration() > 0) {
-                        stepDeadline = stepStart.plusHours(s.getDuration());
-                        currentStart = stepDeadline;
-                    }
-                    createOrUpdateTicketStep(ticket, s, autoStaff, AssignmentStatus.ASSIGNED, stepStart, stepDeadline);
-                }
-            }
+        if (!finalNeedsReview && workflowPlan != null && workflowPlan.isMatched() && ticketWorkflowEngine != null) {
+            ticketWorkflowEngine.instantiateWorkflowSteps(ticket, workflowPlan);
         }
 
         // Calculate and set deadline
         ticket.setDeadline(calculateTicketDeadline(ticket));
 
-        if (!finalNeedsReview && autoStaff != null && notificationService != null && ticket.getSteps() != null) {
+        if (!finalNeedsReview && workflowPlan != null && workflowPlan.isMatched()
+                && notificationService != null && ticket.getSteps() != null) {
             for (TicketStep assignedStep : ticket.getSteps()) {
                 if (assignedStep != null && !assignedStep.isDeleted() && assignedStep.getAssignee() != null) {
                     notificationService.notifyStepAssigned(assignedStep, null);
@@ -617,15 +333,20 @@ public class TicketServiceImpl implements TicketService {
         // Audit Log
         String historyNote;
         if (finalNeedsReview) {
-            if (isMultiSubCategory) {
-                historyNote = "Chuyển sang duyệt thủ công do sự cố có nhiều danh mục chi tiết";
-            } else if (assignedDepartment != null) {
-                historyNote = "Chuyển sang duyệt thủ công do tính chất nguy hiểm hoặc điểm AI thấp (Đã dự kiến gợi ý: " + assignedDepartment.getName() + ")";
+            if (needsReview) {
+                historyNote = "Chuyển sang duyệt thủ công do tính chất nguy hiểm hoặc điểm AI thấp";
+            } else if (workflowPlan != null && workflowPlan.getFallbackReason() != null && !workflowPlan.getFallbackReason().isBlank()) {
+                historyNote = workflowPlan.getFallbackReason();
             } else {
-                historyNote = "Chuyển sang duyệt thủ công do chưa có quy tắc định tuyến phù hợp";
+                historyNote = "Chuyển sang duyệt thủ công do chưa có quy trình mẫu phù hợp";
             }
         } else {
-            historyNote = "Tự động định tuyến thành công tới đơn vị: " + assignedDepartment.getName();
+            List<String> deptNames = workflowPlan != null ? workflowPlan.getAssignedDepartmentNames() : Collections.emptyList();
+            String workflowName = workflowPlan != null && workflowPlan.getWorkflowName() != null
+                    ? workflowPlan.getWorkflowName()
+                    : "mặc định";
+            String deptSummary = deptNames.isEmpty() ? "các đơn vị phụ trách" : String.join(", ", deptNames);
+            historyNote = "Tự động khớp quy trình '" + workflowName + "' và điều phối thành công tới đơn vị: " + deptSummary;
         }
 
         TicketHistory history = ticketHistoryMapper.toTicketHistory(

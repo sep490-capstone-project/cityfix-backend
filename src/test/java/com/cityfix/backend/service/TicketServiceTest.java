@@ -126,6 +126,9 @@ class TicketServiceTest {
     private com.cityfix.backend.service.NotificationService notificationService;
 
     @Mock
+    private com.cityfix.backend.service.TicketWorkflowEngine ticketWorkflowEngine;
+
+    @Mock
     private com.cityfix.backend.service.impl.ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
 
     @Mock
@@ -497,7 +500,7 @@ class TicketServiceTest {
     }
 
     @Test
-    @DisplayName("createTicket_multiSubCategory_triggersManualReviewAndBypassesAutoRouting")
+    @DisplayName("createTicket_multiSubCategory_noActiveWorkflow_triggersManualReview")
     void createTicket_multiSubCategory_triggersManualReviewAndBypassesAutoRouting() {
         UUID subId1 = UUID.randomUUID();
         UUID subId2 = UUID.randomUUID();
@@ -510,6 +513,8 @@ class TicketServiceTest {
         SubCategory sub2 = SubCategory.builder().subCategoryId(subId2).category(mockCategory).isActive(true).build();
         when(subCategoryRepository.findById(subId1)).thenReturn(Optional.of(sub1));
         when(subCategoryRepository.findById(subId2)).thenReturn(Optional.of(sub2));
+        when(ticketWorkflowEngine.prepareWorkflowDispatchPlan(anyList(), any(), any()))
+                .thenReturn(com.cityfix.backend.model.dto.WorkflowDispatchPlan.manualReview("Chuyển sang duyệt thủ công do chưa có quy trình mẫu đang hoạt động cho tổ hợp sự cố này"));
 
         when(ticketRepository.save(any(Ticket.class))).thenReturn(mockTicket);
         when(ticketMapper.toTicketResponse(any(Ticket.class))).thenReturn(mockResponse);
@@ -517,10 +522,59 @@ class TicketServiceTest {
         TicketResponse result = ticketService.createTicket(createRequest);
 
         assertThat(result).isNotNull();
-        // Since isMultiSubCategory is true, auto-routing is bypassed completely
-        verifyNoInteractions(locationService);
-        verifyNoInteractions(routingRuleRepository);
+        verify(ticketWorkflowEngine).prepareWorkflowDispatchPlan(anyList(), any(), any());
+        verify(ticketWorkflowEngine, never()).instantiateWorkflowSteps(any(), any());
         verify(ticketRepository).save(argThat(t -> Boolean.TRUE.equals(t.getNeedsManualReview()) && t.getStatus() == TicketStatus.INITIATED));
+    }
+
+    @Test
+    @DisplayName("createTicket_multiSubCategory_matchedActiveWorkflow_autoAssignsAndInstantiatesSteps")
+    void createTicket_multiSubCategory_matchedActiveWorkflow_autoAssignsAndInstantiatesSteps() {
+        UUID subId1 = UUID.randomUUID();
+        UUID subId2 = UUID.randomUUID();
+        createRequest.setSubCategoryIds(List.of(subId1, subId2));
+        createRequest.setPriority(Priority.LOW);
+        createRequest.setConfidenceScore(95.0);
+
+        SubCategory sub1 = SubCategory.builder().subCategoryId(subId1).category(mockCategory).isActive(true).build();
+        SubCategory sub2 = SubCategory.builder().subCategoryId(subId2).category(mockCategory).isActive(true).build();
+        when(subCategoryRepository.findById(subId1)).thenReturn(Optional.of(sub1));
+        when(subCategoryRepository.findById(subId2)).thenReturn(Optional.of(sub2));
+
+        Department dept = Department.builder().departmentId(UUID.randomUUID()).name("Đội Cây xanh TP").build();
+        User staff = User.builder().userId(UUID.randomUUID()).fullName("Đội 1").build();
+        Step step1 = Step.builder().stepId(UUID.randomUUID()).subCategory(sub1).stepName("Bước 1").build();
+        Workflow wf = Workflow.builder().workflowId(UUID.randomUUID()).name("Quy trình liên hợp").isActive(true).build();
+        WorkflowStep ws1 = WorkflowStep.builder().id(UUID.randomUUID()).workflow(wf).step(step1).orderIndex(1).build();
+
+        com.cityfix.backend.model.dto.WorkflowDispatchPlan plan = com.cityfix.backend.model.dto.WorkflowDispatchPlan.matched(
+                wf,
+                List.of(com.cityfix.backend.model.dto.WorkflowDispatchPlan.PlannedWorkflowStep.builder()
+                        .workflowStep(ws1)
+                        .department(dept)
+                        .assignee(staff)
+                        .build())
+        );
+        when(ticketWorkflowEngine.prepareWorkflowDispatchPlan(anyList(), any(), any())).thenReturn(plan);
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(inv -> {
+            Ticket t = inv.getArgument(0);
+            t.setTicketId(mockTicket.getTicketId());
+            return t;
+        });
+        when(ticketWorkflowEngine.instantiateWorkflowSteps(any(Ticket.class), eq(plan))).thenAnswer(inv -> {
+            Ticket t = inv.getArgument(0);
+            TicketStep created = TicketStep.builder().id(UUID.randomUUID()).ticket(t).step(step1).assignee(staff).status(AssignmentStatus.ASSIGNED).build();
+            t.getSteps().add(created);
+            return List.of(created);
+        });
+        when(ticketMapper.toTicketResponse(any(Ticket.class))).thenReturn(mockResponse);
+
+        TicketResponse result = ticketService.createTicket(createRequest);
+
+        assertThat(result).isNotNull();
+        verify(ticketRepository).save(argThat(t -> Boolean.FALSE.equals(t.getNeedsManualReview()) && t.getStatus() == TicketStatus.ASSIGNED));
+        verify(ticketWorkflowEngine).instantiateWorkflowSteps(any(Ticket.class), eq(plan));
+        verify(notificationService, times(1)).notifyStepAssigned(any(TicketStep.class), isNull());
     }
 
     @Test
@@ -593,7 +647,6 @@ class TicketServiceTest {
         UUID subId = UUID.randomUUID();
         createRequest.setSubCategoryIds(List.of(subId));
         createRequest.setPriority(Priority.LOW);
-
         createRequest.setConfidenceScore(95.0);
 
         SubCategory validSub = SubCategory.builder()
@@ -603,40 +656,43 @@ class TicketServiceTest {
                 .build();
         when(subCategoryRepository.findById(subId)).thenReturn(Optional.of(validSub));
 
-        UUID deptId = UUID.randomUUID();
-        com.cityfix.backend.model.entity.Department dept = new com.cityfix.backend.model.entity.Department();
-        dept.setDepartmentId(deptId);
-        com.cityfix.backend.model.entity.RoutingRule rule = com.cityfix.backend.model.entity.RoutingRule.builder()
-                .department(dept)
-                .category(mockCategory)
-                .build();
-        when(routingRuleRepository.findByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(any(), any(), any()))
-                .thenReturn(Optional.of(rule));
-
-        User repStaff = new User();
-        repStaff.setUserId(UUID.randomUUID());
-        when(userRepository.findRepresentativeStaffByDepartmentId(deptId)).thenReturn(Optional.of(repStaff));
-
+        Department dept = Department.builder().departmentId(UUID.randomUUID()).name("UBND Phường 1").build();
+        User repStaff = User.builder().userId(UUID.randomUUID()).fullName("Đội Phường 1").build();
         Step stepEntity = Step.builder().stepId(UUID.randomUUID()).subCategory(validSub).stepName("Bước 1").build();
-        when(stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subId)).thenReturn(List.of(stepEntity));
+        Workflow wf = Workflow.builder().workflowId(UUID.randomUUID()).name("Quy trình chuẩn").isActive(true).build();
+        WorkflowStep ws = WorkflowStep.builder().id(UUID.randomUUID()).workflow(wf).step(stepEntity).orderIndex(1).build();
 
+        com.cityfix.backend.model.dto.WorkflowDispatchPlan plan = com.cityfix.backend.model.dto.WorkflowDispatchPlan.matched(
+                wf,
+                List.of(com.cityfix.backend.model.dto.WorkflowDispatchPlan.PlannedWorkflowStep.builder()
+                        .workflowStep(ws)
+                        .department(dept)
+                        .assignee(repStaff)
+                        .build())
+        );
+        when(ticketWorkflowEngine.prepareWorkflowDispatchPlan(anyList(), any(), any())).thenReturn(plan);
         when(ticketRepository.save(any(Ticket.class))).thenReturn(mockTicket);
+        when(ticketWorkflowEngine.instantiateWorkflowSteps(eq(mockTicket), eq(plan))).thenAnswer(inv -> {
+            TicketStep ts = TicketStep.builder().id(UUID.randomUUID()).ticket(mockTicket).step(stepEntity).assignee(repStaff).status(AssignmentStatus.ASSIGNED).build();
+            mockTicket.getSteps().add(ts);
+            return List.of(ts);
+        });
         when(ticketMapper.toTicketResponse(any(Ticket.class))).thenReturn(mockResponse);
 
         TicketResponse response = ticketService.createTicket(createRequest);
 
         assertThat(response).isNotNull();
         verify(ticketSubCategoryRepository, atLeastOnce()).save(any());
-        verify(ticketStepRepository, atLeastOnce()).save(argThat(ts -> ts != null && ts.getAssignee() != null && !ts.isDeleted()));
+        verify(ticketWorkflowEngine).instantiateWorkflowSteps(eq(mockTicket), eq(plan));
+        verify(notificationService).notifyStepAssigned(argThat(ts -> ts != null && repStaff.equals(ts.getAssignee())), isNull());
     }
 
     @Test
-    @DisplayName("createTicket_withGpsBoundary_usesLocationBoundaryForRouting")
+    @DisplayName("createTicket_withGpsBoundary_usesWorkflowEngineWithTicketCoordinates")
     void createTicket_withGpsBoundary_usesLocationBoundaryForRouting() {
         UUID subId = UUID.randomUUID();
         createRequest.setSubCategoryIds(List.of(subId));
         createRequest.setPriority(Priority.LOW);
-
         createRequest.setConfidenceScore(95.0);
         createRequest.setLatitude(10.776530);
         createRequest.setLongitude(106.700980);
@@ -644,39 +700,33 @@ class TicketServiceTest {
         SubCategory validSub = SubCategory.builder().subCategoryId(subId).category(mockCategory).isActive(true).build();
         when(subCategoryRepository.findById(subId)).thenReturn(Optional.of(validSub));
 
-        when(locationService.getBoundaryFromCoordinates(10.776530, 106.700980))
-                .thenReturn(com.cityfix.backend.model.dto.response.LocationBoundary.builder()
-                        .province("TP Hồ Chí Minh")
-                        .ward("Phường Bến Nghé")
-                        .build());
-
-        UUID deptId = UUID.randomUUID();
-        com.cityfix.backend.model.entity.Department dept = new com.cityfix.backend.model.entity.Department();
-        dept.setDepartmentId(deptId);
-        com.cityfix.backend.model.entity.RoutingRule rule = com.cityfix.backend.model.entity.RoutingRule.builder()
-                .department(dept)
-                .category(mockCategory)
-                .province("TP Hồ Chí Minh")
-                .ward("Phường Bến Nghé")
-                .build();
-        when(routingRuleRepository.findByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(categoryId, "TP Hồ Chí Minh", "Phường Bến Nghé"))
-                .thenReturn(Optional.of(rule));
-
-        User repStaff = new User();
-        repStaff.setUserId(UUID.randomUUID());
-        when(userRepository.findRepresentativeStaffByDepartmentId(deptId)).thenReturn(Optional.of(repStaff));
-
+        Department dept = Department.builder().departmentId(UUID.randomUUID()).name("UBND Phường Bến Nghé").build();
+        User repStaff = User.builder().userId(UUID.randomUUID()).fullName("Đội Bến Nghé").build();
         Step stepEntity = Step.builder().stepId(UUID.randomUUID()).subCategory(validSub).stepName("Bước 1").build();
-        when(stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subId)).thenReturn(List.of(stepEntity));
+        Workflow wf = Workflow.builder().workflowId(UUID.randomUUID()).name("Quy trình GPS").isActive(true).build();
+        WorkflowStep ws = WorkflowStep.builder().id(UUID.randomUUID()).workflow(wf).step(stepEntity).orderIndex(1).build();
+        com.cityfix.backend.model.dto.WorkflowDispatchPlan plan = com.cityfix.backend.model.dto.WorkflowDispatchPlan.matched(
+                wf,
+                List.of(com.cityfix.backend.model.dto.WorkflowDispatchPlan.PlannedWorkflowStep.builder()
+                        .workflowStep(ws)
+                        .department(dept)
+                        .assignee(repStaff)
+                        .build())
+        );
 
+        when(ticketWorkflowEngine.prepareWorkflowDispatchPlan(
+                eq(List.of(validSub)),
+                argThat(pt -> pt != null && Double.compare(pt.getY(), 10.776530) == 0 && Double.compare(pt.getX(), 106.700980) == 0),
+                eq(createRequest.getAddress())
+        )).thenReturn(plan);
         when(ticketRepository.save(any(Ticket.class))).thenReturn(mockTicket);
         when(ticketMapper.toTicketResponse(any(Ticket.class))).thenReturn(mockResponse);
 
         TicketResponse response = ticketService.createTicket(createRequest);
 
         assertThat(response).isNotNull();
-        verify(locationService).getBoundaryFromCoordinates(10.776530, 106.700980);
-        verify(routingRuleRepository).findByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(categoryId, "TP Hồ Chí Minh", "Phường Bến Nghé");
+        verify(ticketWorkflowEngine).prepareWorkflowDispatchPlan(eq(List.of(validSub)), any(), eq(createRequest.getAddress()));
+        verify(ticketWorkflowEngine).instantiateWorkflowSteps(eq(mockTicket), eq(plan));
     }
 
     @Test
@@ -685,7 +735,6 @@ class TicketServiceTest {
         UUID subId = UUID.randomUUID();
         createRequest.setSubCategoryIds(List.of(subId));
         createRequest.setPriority(Priority.LOW);
-
         createRequest.setConfidenceScore(95.0);
         createRequest.setLatitude(10.776530);
         createRequest.setLongitude(106.700980);
@@ -694,35 +743,29 @@ class TicketServiceTest {
         SubCategory validSub = SubCategory.builder().subCategoryId(subId).category(mockCategory).isActive(true).build();
         when(subCategoryRepository.findById(subId)).thenReturn(Optional.of(validSub));
 
-        // GPS returns null -> fallback
-        when(locationService.getBoundaryFromCoordinates(10.776530, 106.700980)).thenReturn(null);
-
-        UUID deptId = UUID.randomUUID();
-        com.cityfix.backend.model.entity.Department dept = new com.cityfix.backend.model.entity.Department();
-        dept.setDepartmentId(deptId);
-        com.cityfix.backend.model.entity.RoutingRule rule = com.cityfix.backend.model.entity.RoutingRule.builder()
-                .department(dept)
-                .category(mockCategory)
-                .province("Thành phố Hồ Chí Minh")
-                .ward("Phường Bến Nghé")
-                .build();
-        when(routingRuleRepository.findByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(categoryId, "Thành phố Hồ Chí Minh", "Phường Bến Nghé"))
-                .thenReturn(Optional.of(rule));
-
-        User repStaff = new User();
-        repStaff.setUserId(UUID.randomUUID());
-        when(userRepository.findRepresentativeStaffByDepartmentId(deptId)).thenReturn(Optional.of(repStaff));
-
+        Department dept = Department.builder().departmentId(UUID.randomUUID()).name("UBND Phường Bến Nghé").build();
+        User repStaff = User.builder().userId(UUID.randomUUID()).fullName("Đội Bến Nghé").build();
         Step stepEntity = Step.builder().stepId(UUID.randomUUID()).subCategory(validSub).stepName("Bước 1").build();
-        when(stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subId)).thenReturn(List.of(stepEntity));
+        Workflow wf = Workflow.builder().workflowId(UUID.randomUUID()).name("Quy trình Address").isActive(true).build();
+        WorkflowStep ws = WorkflowStep.builder().id(UUID.randomUUID()).workflow(wf).step(stepEntity).orderIndex(1).build();
+        com.cityfix.backend.model.dto.WorkflowDispatchPlan plan = com.cityfix.backend.model.dto.WorkflowDispatchPlan.matched(
+                wf,
+                List.of(com.cityfix.backend.model.dto.WorkflowDispatchPlan.PlannedWorkflowStep.builder()
+                        .workflowStep(ws)
+                        .department(dept)
+                        .assignee(repStaff)
+                        .build())
+        );
 
+        when(ticketWorkflowEngine.prepareWorkflowDispatchPlan(eq(List.of(validSub)), any(), eq(createRequest.getAddress())))
+                .thenReturn(plan);
         when(ticketRepository.save(any(Ticket.class))).thenReturn(mockTicket);
         when(ticketMapper.toTicketResponse(any(Ticket.class))).thenReturn(mockResponse);
 
         TicketResponse response = ticketService.createTicket(createRequest);
 
         assertThat(response).isNotNull();
-        verify(routingRuleRepository).findByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(categoryId, "Thành phố Hồ Chí Minh", "Phường Bến Nghé");
+        verify(ticketWorkflowEngine).prepareWorkflowDispatchPlan(eq(List.of(validSub)), any(), eq(createRequest.getAddress()));
     }
 
     // ==========================================
@@ -1196,8 +1239,8 @@ class TicketServiceTest {
         SubCategory validSub = SubCategory.builder().subCategoryId(subId).category(mockCategory).isActive(true).build();
         when(subCategoryRepository.findById(subId)).thenReturn(Optional.of(validSub));
 
-        when(routingRuleRepository.findByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(any(), any(), any()))
-                .thenReturn(Optional.empty());
+        when(ticketWorkflowEngine.prepareWorkflowDispatchPlan(anyList(), any(), any()))
+                .thenReturn(com.cityfix.backend.model.dto.WorkflowDispatchPlan.manualReview("Chuyển sang duyệt thủ công do chưa có quy tắc định tuyến phù hợp"));
         when(ticketRepository.save(any(Ticket.class))).thenReturn(mockTicket);
         when(ticketMapper.toTicketResponse(any(Ticket.class))).thenReturn(mockResponse);
 
@@ -2562,42 +2605,35 @@ class TicketServiceTest {
         SubCategory validSub = SubCategory.builder().subCategoryId(subId).category(mockCategory).isActive(true).build();
         when(subCategoryRepository.findById(subId)).thenReturn(Optional.of(validSub));
 
-        when(locationService.getBoundaryFromCoordinates(10.776530, 106.700980))
-                .thenReturn(com.cityfix.backend.model.dto.response.LocationBoundary.builder()
-                        .province("TP. Hồ Chí Minh")
-                        .ward("P. Bến Nghé")
-                        .build());
-
-        UUID deptId = UUID.randomUUID();
-        Department dept = Department.builder().departmentId(deptId).name("UBND Phường Bến Nghé").build();
-        RoutingRule rule = RoutingRule.builder()
-                .department(dept)
-                .category(mockCategory)
-                .province("Thành phố Hồ Chí Minh")
-                .ward("Phường Bến Nghé")
-                .build();
-
-        when(routingRuleRepository.findByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(categoryId, "TP. Hồ Chí Minh", "P. Bến Nghé"))
-                .thenReturn(Optional.empty());
-        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(categoryId))
-                .thenReturn(List.of(rule));
-
-        // Bảng chính user_account không có staff, fallback sang bảng phụ user_department
-        when(userRepository.findRepresentativeStaffByDepartmentId(deptId)).thenReturn(Optional.empty());
+        Department dept = Department.builder().departmentId(UUID.randomUUID()).name("UBND Phường Bến Nghé").build();
         User secondaryStaff = User.builder().userId(UUID.randomUUID()).fullName("Cán bộ kiêm nhiệm").build();
-        when(userDepartmentRepository.findActiveStaffByDepartmentId(deptId)).thenReturn(List.of(secondaryStaff));
-
         Step stepEntity = Step.builder().stepId(UUID.randomUUID()).subCategory(validSub).stepName("Bước 1").build();
-        when(stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subId)).thenReturn(List.of(stepEntity));
+        Workflow wf = Workflow.builder().workflowId(UUID.randomUUID()).name("Quy trình chuẩn hóa").isActive(true).build();
+        WorkflowStep ws = WorkflowStep.builder().id(UUID.randomUUID()).workflow(wf).step(stepEntity).orderIndex(1).build();
+        com.cityfix.backend.model.dto.WorkflowDispatchPlan plan = com.cityfix.backend.model.dto.WorkflowDispatchPlan.matched(
+                wf,
+                List.of(com.cityfix.backend.model.dto.WorkflowDispatchPlan.PlannedWorkflowStep.builder()
+                        .workflowStep(ws)
+                        .department(dept)
+                        .assignee(secondaryStaff)
+                        .build())
+        );
 
+        when(ticketWorkflowEngine.prepareWorkflowDispatchPlan(eq(List.of(validSub)), any(), eq(createRequest.getAddress())))
+                .thenReturn(plan);
         when(ticketRepository.save(any(Ticket.class))).thenReturn(mockTicket);
+        when(ticketWorkflowEngine.instantiateWorkflowSteps(eq(mockTicket), eq(plan))).thenAnswer(inv -> {
+            TicketStep created = TicketStep.builder().id(UUID.randomUUID()).ticket(mockTicket).step(stepEntity).assignee(secondaryStaff).status(AssignmentStatus.ASSIGNED).build();
+            mockTicket.getSteps().add(created);
+            return List.of(created);
+        });
         when(ticketMapper.toTicketResponse(any(Ticket.class))).thenReturn(mockResponse);
 
         TicketResponse response = ticketService.createTicket(createRequest);
 
         assertThat(response).isNotNull();
-        verify(userDepartmentRepository).findActiveStaffByDepartmentId(deptId);
-        verify(ticketStepRepository, atLeastOnce()).save(argThat(ts -> ts != null && secondaryStaff.equals(ts.getAssignee())));
+        verify(ticketWorkflowEngine).instantiateWorkflowSteps(eq(mockTicket), eq(plan));
+        verify(notificationService).notifyStepAssigned(argThat(ts -> ts != null && secondaryStaff.equals(ts.getAssignee())), isNull());
     }
 
     @Test

@@ -46,6 +46,12 @@ public class TicketStep {
     @OneToMany(mappedBy = "ticketStep", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<ResolutionEvidence> evidences = new ArrayList<>();
 
+    @BatchSize(size = 20)
+    @Builder.Default
+    @OneToMany(mappedBy = "ticketStep", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("orderIndex ASC, createdAt ASC")
+    private List<TicketStepSubStep> subSteps = new ArrayList<>();
+
     @Builder.Default
     @Enumerated(EnumType.STRING)
     @Column(name = "assignment_status", nullable = false, length = 20)

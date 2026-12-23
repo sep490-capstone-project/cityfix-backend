@@ -118,4 +118,66 @@ class TicketStepControllerTest {
         assertThat(preAuthorize).isNotNull();
         assertThat(preAuthorize.value()).isEqualTo("hasAnyRole('STAFF', 'MANAGER')");
     }
+
+    @Test
+    @DisplayName("getSubStepsByTicketStepId_validRequest_returnsSubStepsAndHasProperSecurity")
+    void getSubStepsByTicketStepId_validRequest_returnsSubStepsAndHasProperSecurity() throws NoSuchMethodException {
+        UUID stepId = UUID.randomUUID();
+        com.cityfix.backend.model.dto.response.TicketStepSubStepResponse subStepRes =
+                com.cityfix.backend.model.dto.response.TicketStepSubStepResponse.builder()
+                        .id(UUID.randomUUID())
+                        .ticketStepId(stepId)
+                        .title("Đặt rào chắn")
+                        .orderIndex(1)
+                        .isCompleted(false)
+                        .build();
+        when(ticketStepService.getSubStepsByTicketStepId(stepId)).thenReturn(java.util.List.of(subStepRes));
+
+        ResponseEntity<BaseResponse<java.util.List<com.cityfix.backend.model.dto.response.TicketStepSubStepResponse>>> response =
+                ticketStepController.getSubStepsByTicketStepId(stepId);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getData()).hasSize(1);
+
+        java.lang.reflect.Method method = TicketStepController.class.getMethod("getSubStepsByTicketStepId", UUID.class);
+        org.springframework.security.access.prepost.PreAuthorize preAuthorize =
+                method.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class);
+        assertThat(preAuthorize).isNotNull();
+        assertThat(preAuthorize.value()).isEqualTo("hasAnyRole('ADMIN', 'MANAGER', 'STAFF')");
+    }
+
+    @Test
+    @DisplayName("updateSubStepCompletion_validRequest_returnsUpdatedSubStepAndRestrictedToStaff")
+    void updateSubStepCompletion_validRequest_returnsUpdatedSubStepAndRestrictedToStaff() throws NoSuchMethodException {
+        UUID stepId = UUID.randomUUID();
+        UUID subStepId = UUID.randomUUID();
+        com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest request =
+                com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest.builder().isCompleted(true).build();
+        com.cityfix.backend.model.dto.response.TicketStepSubStepResponse mockSubStep =
+                com.cityfix.backend.model.dto.response.TicketStepSubStepResponse.builder()
+                        .id(subStepId)
+                        .ticketStepId(stepId)
+                        .isCompleted(true)
+                        .build();
+        when(ticketStepService.updateSubStepCompletion(eq(stepId), eq(subStepId), eq(request))).thenReturn(mockSubStep);
+
+        ResponseEntity<BaseResponse<com.cityfix.backend.model.dto.response.TicketStepSubStepResponse>> response =
+                ticketStepController.updateSubStepCompletion(stepId, subStepId, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getData().isCompleted()).isTrue();
+
+        java.lang.reflect.Method method = TicketStepController.class.getMethod(
+                "updateSubStepCompletion",
+                UUID.class,
+                UUID.class,
+                com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest.class
+        );
+        org.springframework.security.access.prepost.PreAuthorize preAuthorize =
+                method.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class);
+        assertThat(preAuthorize).isNotNull();
+        assertThat(preAuthorize.value()).isEqualTo("hasRole('STAFF')");
+    }
 }

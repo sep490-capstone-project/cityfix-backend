@@ -27,6 +27,9 @@ public class TicketStepResponse {
     private LocalDateTime deadline;
     private String notes;
     private java.util.List<ResolutionEvidenceResponse> evidences;
+    private java.util.List<TicketStepSubStepResponse> subSteps;
+    private Integer totalSubSteps;
+    private Integer completedSubSteps;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

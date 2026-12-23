@@ -1,12 +1,15 @@
 package com.cityfix.backend.controller;
 
+import com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest;
 import com.cityfix.backend.model.dto.response.BaseResponse;
 import com.cityfix.backend.model.dto.response.TicketStepResponse;
+import com.cityfix.backend.model.dto.response.TicketStepSubStepResponse;
 import com.cityfix.backend.model.enums.AssignmentStatus;
 import com.cityfix.backend.service.StaffTicketService;
 import com.cityfix.backend.service.TicketStepService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -60,5 +63,31 @@ public class TicketStepController {
             @RequestParam(value = "resolutionNote", required = false) String resolutionNote) {
         List<com.cityfix.backend.model.dto.response.ResolutionEvidenceResponse> response = ticketStepService.submitEvidence(stepId, files, resolutionNote);
         return ResponseEntity.ok(BaseResponse.success("Nộp bằng chứng xử lý cho bước thành công", response));
+    }
+
+    @GetMapping("/{stepId}/sub-steps")
+    @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'STAFF')")
+    @Operation(
+            summary = "Lấy danh sách checklist (sub-steps) của một bước xử lý",
+            description = "Trả về danh sách các mục checklist đã sao chép vào bước xử lý, sắp xếp theo orderIndex tăng dần."
+    )
+    public ResponseEntity<BaseResponse<List<TicketStepSubStepResponse>>> getSubStepsByTicketStepId(
+            @PathVariable UUID stepId) {
+        List<TicketStepSubStepResponse> response = ticketStepService.getSubStepsByTicketStepId(stepId);
+        return ResponseEntity.ok(BaseResponse.success("Lấy danh sách checklist thành công", response));
+    }
+
+    @PatchMapping("/{stepId}/sub-steps/{subStepId}")
+    @PreAuthorize("hasRole('STAFF')")
+    @Operation(
+            summary = "Tick / bỏ tick hoàn thành mục checklist của bước xử lý",
+            description = "Chỉ cho phép STAFF được phân công trực tiếp (assignee) của bước xử lý thao tác khi bước đang ở trạng thái IN_PROGRESS."
+    )
+    public ResponseEntity<BaseResponse<TicketStepSubStepResponse>> updateSubStepCompletion(
+            @PathVariable UUID stepId,
+            @PathVariable UUID subStepId,
+            @Valid @RequestBody UpdateTicketStepSubStepRequest request) {
+        TicketStepSubStepResponse response = ticketStepService.updateSubStepCompletion(stepId, subStepId, request);
+        return ResponseEntity.ok(BaseResponse.success("Cập nhật trạng thái mục checklist thành công", response));
     }
 }
