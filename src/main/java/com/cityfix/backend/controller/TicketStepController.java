@@ -1,5 +1,6 @@
 package com.cityfix.backend.controller;
 
+import com.cityfix.backend.model.dto.request.UpdateTicketStepRequest;
 import com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest;
 import com.cityfix.backend.model.dto.response.BaseResponse;
 import com.cityfix.backend.model.dto.response.TicketStepResponse;
@@ -26,7 +27,6 @@ import java.util.UUID;
 public class TicketStepController {
 
     private final TicketStepService ticketStepService;
-    private final StaffTicketService staffTicketService;
 
     @PatchMapping("/{stepId}/status")
     @PreAuthorize("hasRole('STAFF')")
@@ -44,6 +44,19 @@ public class TicketStepController {
     public ResponseEntity<BaseResponse<List<TicketStepResponse>>> getTicketStepsByTicketId(@PathVariable UUID ticketId) {
         List<TicketStepResponse> response = ticketStepService.getTicketStepsByTicketId(ticketId);
         return ResponseEntity.ok(BaseResponse.success("Success", response));
+    }
+
+    @PutMapping("/{ticketStepId}")
+    @PreAuthorize("hasRole('MANAGER')")
+    @Operation(
+            summary = "Cập nhật bước xử lý bổ sung (Additional Ticket Step)",
+            description = "Chỉ cho phép đúng Manager đã tạo bước bổ sung cập nhật khi bước chưa đạt RESOLVED/COMPLETED/CANCELLED. Chặn sửa bước gốc từ workflow của Admin."
+    )
+    public ResponseEntity<BaseResponse<TicketStepResponse>> updateAdditionalTicketStep(
+            @PathVariable UUID ticketStepId,
+            @Valid @RequestBody UpdateTicketStepRequest request) {
+        TicketStepResponse response = ticketStepService.updateAdditionalTicketStep(ticketStepId, request);
+        return ResponseEntity.ok(BaseResponse.success("Cập nhật bước xử lý bổ sung thành công", response));
     }
 
     @DeleteMapping("/{id}")

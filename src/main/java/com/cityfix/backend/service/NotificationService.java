@@ -57,4 +57,14 @@ public interface NotificationService {
     NotificationResponse markAsRead(UUID notificationId);
 
     void markAllAsRead();
+
+    void notifyStepAcceptanceSubmitted(TicketStep step, User staff);
+
+    void notifyStepAcceptanceReviewed(TicketStep step, User manager, boolean approved, String reviewNote);
+
+    void notifyAcceptanceReportCreated(Ticket ticket, int version, User manager, Collection<User> staffs);
+
+    void notifyAcceptanceReportDisputed(Ticket ticket, int version, User staff, User manager, String disputeReason);
+
+    void notifyAcceptanceReportCompleted(Ticket ticket, int version, User finalStaff, Collection<User> participants);
 }

@@ -2,6 +2,7 @@ package com.cityfix.backend.controller;
 
 import com.cityfix.backend.model.dto.request.AiAnalyzeRequest;
 import com.cityfix.backend.model.dto.request.CreateTicketRequest;
+import com.cityfix.backend.model.dto.request.CreateTicketStepRequest;
 import com.cityfix.backend.model.dto.response.AiAnalyzeResponse;
 import com.cityfix.backend.model.dto.response.BaseResponse;
 import com.cityfix.backend.model.dto.response.DuplicateTicketResponse;
@@ -38,7 +39,6 @@ import java.util.UUID;
 public class TicketController {
 
     private final TicketService ticketService;
-    private final ManagerTicketService managerTicketService;
     private final TicketStepService ticketStepService;
     private final AiService aiService;
 
@@ -172,6 +172,20 @@ public class TicketController {
             @PathVariable UUID id) {
         List<com.cityfix.backend.model.dto.response.TicketHistoryResponse> response = ticketService.getTicketHistory(id);
         return ResponseEntity.ok(BaseResponse.success("Lấy lịch sử vé thành công", response));
+    }
+
+    @PostMapping("/{ticketId}/steps")
+    @PreAuthorize("hasRole('MANAGER')")
+    @Operation(
+            summary = "Manager thêm bước xử lý bổ sung cho sự cố từ bảng step",
+            description = "Chọn stepId từ bảng step sẵn có của Admin, gán Staff thuộc phòng ban quản lý và nối vị trí trong đồ thị DAG (độc lập, phụ thuộc bước khác hoặc làm tiền đề cho bước đang ASSIGNED)."
+    )
+    public ResponseEntity<BaseResponse<TicketStepResponse>> createAdditionalTicketStep(
+            @PathVariable UUID ticketId,
+            @Valid @RequestBody CreateTicketStepRequest request) {
+        TicketStepResponse response = ticketStepService.createAdditionalTicketStep(ticketId, request);
+        return ResponseEntity.status(org.springframework.http.HttpStatus.CREATED)
+                .body(BaseResponse.success("Thêm bước xử lý bổ sung thành công", response));
     }
 
     private LocationCoords parseLocation(String locationStr, Double fallbackLat, Double fallbackLng) {

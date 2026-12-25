@@ -73,6 +73,8 @@ public class StaffTicketServiceTest {
     @Mock
     private TicketStepSubStepRepository ticketStepSubStepRepository;
     @Mock
+    private StepAcceptanceSubmissionRepository stepAcceptanceSubmissionRepository;
+    @Mock
     private SecurityContext securityContext;
 
     @InjectMocks
@@ -169,7 +171,7 @@ public class StaffTicketServiceTest {
     }
 
     @Test
-    @DisplayName("updateTicketStatus_completed_without_evidence_throws_exception")
+    @DisplayName("updateTicketStatus_completed_without_acceptance_pdf_throws_exception")
     void updateTicketStatus_completed_missing_evidence() {
         setupSecurityContext();
         setupActiveAssignment();
@@ -177,14 +179,15 @@ public class StaffTicketServiceTest {
         ticket.setStatus(TicketStatus.IN_PROGRESS);
         UUID stepId = ticket.getSteps().get(0).getId();
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
-        when(resolutionEvidenceRepository.existsByTicketStep_Id(stepId)).thenReturn(false);
+        when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
+                eq(stepId), anyCollection())).thenReturn(false);
 
         UpdateStaffTicketStatusRequest request = new UpdateStaffTicketStatusRequest();
 
         assertThatThrownBy(() -> staffTicketService.updateTicketStatus(ticketId, TicketStatus.COMPLETED, request))
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
-                .isEqualTo(ErrorCode.EVIDENCE_REQUIRED);
+                .isEqualTo(ErrorCode.STEP_ACCEPTANCE_PDF_REQUIRED);
     }
 
     @Test
@@ -315,7 +318,8 @@ public class StaffTicketServiceTest {
         ticket.setSteps(new ArrayList<>(List.of(step1, step2)));
 
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
-        when(resolutionEvidenceRepository.existsByTicketStep_Id(step1.getId())).thenReturn(true);
+        when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
+                eq(step1.getId()), anyCollection())).thenReturn(true);
         doAnswer(inv -> {
             ticket.setStatus(TicketStatus.IN_PROGRESS);
             return null;
@@ -358,7 +362,8 @@ public class StaffTicketServiceTest {
         ticket.setSteps(new ArrayList<>(List.of(step1, step2)));
 
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
-        when(resolutionEvidenceRepository.existsByTicketStep_Id(step2.getId())).thenReturn(true);
+        when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
+                eq(step2.getId()), anyCollection())).thenReturn(true);
         doAnswer(inv -> {
             ticket.setStatus(TicketStatus.COMPLETED);
             return null;
@@ -402,7 +407,8 @@ public class StaffTicketServiceTest {
         ticket.setSteps(new ArrayList<>(List.of(step1, step2)));
 
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
-        when(resolutionEvidenceRepository.existsByTicketStep_Id(any())).thenReturn(true);
+        when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
+                any(), anyCollection())).thenReturn(true);
 
         UpdateStaffTicketStatusRequest request = new UpdateStaffTicketStatusRequest();
 

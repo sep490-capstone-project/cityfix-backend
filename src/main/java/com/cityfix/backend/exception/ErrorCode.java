@@ -391,6 +391,101 @@ public enum ErrorCode {
     SUB_STEPS_INCOMPLETE(
             HttpStatus.BAD_REQUEST,
             "Vui lòng hoàn thành tất cả các mục checklist trước khi hoàn tất bước xử lý"
+    ),
+
+    ACCEPTANCE_INVALID_PDF_FILE(
+            HttpStatus.BAD_REQUEST,
+            "Tệp nghiệm thu không hợp lệ (chỉ chấp nhận tệp PDF hợp lệ, dung lượng tối đa 20MB)"
+    ),
+
+    ACCEPTANCE_FILE_UPLOAD_FAILED(
+            HttpStatus.INTERNAL_SERVER_ERROR,
+            "Tải tệp PDF nghiệm thu lên Cloudinary thất bại"
+    ),
+
+    ACCEPTANCE_FILE_DOWNLOAD_FAILED(
+            HttpStatus.BAD_GATEWAY,
+            "Không thể tải xuống tệp PDF nghiệm thu từ kho lưu trữ"
+    ),
+
+    STEP_ACCEPTANCE_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy tài liệu nghiệm thu bước xử lý"
+    ),
+
+    STEP_ACCEPTANCE_NOT_PENDING(
+            HttpStatus.CONFLICT,
+            "Chỉ được phép duyệt hoặc từ chối tài liệu nghiệm thu đang ở trạng thái PENDING"
+    ),
+
+    STEP_ACCEPTANCE_PDF_REQUIRED(
+            HttpStatus.BAD_REQUEST,
+            "Cần nộp ít nhất 1 tài liệu nghiệm thu PDF hợp lệ (PENDING hoặc APPROVED) trước khi đánh dấu hoàn thành bước"
+    ),
+
+    STEP_ACCEPTANCE_DELETE_FORBIDDEN(
+            HttpStatus.CONFLICT,
+            "Không thể xóa tài liệu nghiệm thu bước đã được phê duyệt (APPROVED)"
+    ),
+
+    ACCEPTANCE_STEPS_INCOMPLETE(
+            HttpStatus.BAD_REQUEST,
+            "Tất cả các bước xử lý của sự cố phải đạt trạng thái COMPLETED trước khi tạo biên bản nghiệm thu tổng"
+    ),
+
+    ACCEPTANCE_REPORT_NOT_FOUND(
+            HttpStatus.NOT_FOUND,
+            "Không tìm thấy biên bản nghiệm thu tổng"
+    ),
+
+    ACCEPTANCE_REPORT_LOCKED(
+            HttpStatus.CONFLICT,
+            "Biên bản nghiệm thu tổng này đã bị khóa, không thể xác nhận hoặc tranh chấp"
+    ),
+
+    ACCEPTANCE_REPORT_DELETE_FORBIDDEN(
+            HttpStatus.CONFLICT,
+            "Không thể xóa biên bản nghiệm thu tổng đã hoàn tất (COMPLETED)"
+    ),
+
+    ACCEPTANCE_TICKET_ALREADY_COMPLETED(
+            HttpStatus.CONFLICT,
+            "Sự cố đã hoàn thành nghiệm thu (COMPLETED), không thể tạo thêm biên bản mới"
+    ),
+
+    ACCEPTANCE_CONFIRMATION_NOT_FOUND(
+            HttpStatus.FORBIDDEN,
+            "Bạn không nằm trong danh sách nhân sự xác nhận của biên bản nghiệm thu này"
+    ),
+
+    ACCEPTANCE_CONFIRMATION_ALREADY_RESPONDED(
+            HttpStatus.CONFLICT,
+            "Bạn đã gửi phản hồi cho phiên bản biên bản nghiệm thu này rồi, không thể ghi đè"
+    ),
+
+    TICKET_STEP_IMMUTABLE_ADMIN_FLOW(
+            HttpStatus.FORBIDDEN,
+            "Không thể chỉnh sửa hoặc xóa bước xử lý thuộc quy trình gốc của hệ thống"
+    ),
+
+    TICKET_STEP_NOT_OWNER(
+            HttpStatus.FORBIDDEN,
+            "Chỉ quản lý đã tạo bước bổ sung này mới có quyền chỉnh sửa hoặc xóa"
+    ),
+
+    TICKET_STEP_STATUS_LOCKED(
+            HttpStatus.CONFLICT,
+            "Không thể chỉnh sửa hoặc xóa bước xử lý đã đạt trạng thái RESOLVED, COMPLETED hoặc CANCELLED"
+    ),
+
+    TICKET_STEP_ACCEPTANCE_OPEN(
+            HttpStatus.CONFLICT,
+            "Sự cố đang có biên bản nghiệm thu tổng chưa khóa, không thể thêm hoặc thay đổi bước xử lý"
+    ),
+
+    TICKET_STEP_INVALID_TARGET_STATUS(
+            HttpStatus.BAD_REQUEST,
+            "Trạng thái của bước tiền đề hoặc bước hậu đề không hợp lệ để nối phụ thuộc"
     );
 
     private final HttpStatus status;
