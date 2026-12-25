@@ -1257,9 +1257,23 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
 
-        TicketStep targetStep = ticketStepRepository.findById(ticketStepId)
+        TicketStep initialStep = ticketStepRepository.findById(ticketStepId)
                 .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
 
+        if (initialStep.isDeleted()) {
+            throw new AppException(ErrorCode.STEP_NOT_FOUND);
+        }
+
+        Ticket initialTicket = initialStep.getTicket();
+        if (initialTicket == null || initialTicket.getTicketId() == null) {
+            throw new AppException(ErrorCode.TICKET_NOT_FOUND);
+        }
+
+        // Khóa dòng Ticket cha trước, sau đó reload targetStep mới nhất từ DB rồi mới kiểm tra quyền & trạng thái
+        ticketRepository.lockTicketRowById(initialTicket.getTicketId());
+
+        TicketStep targetStep = ticketStepRepository.findById(ticketStepId)
+                .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
         if (targetStep.isDeleted()) {
             throw new AppException(ErrorCode.STEP_NOT_FOUND);
         }
@@ -1298,8 +1312,6 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                     "Không thể cập nhật phụ thuộc bước xử lý khi sự cố đang ở trạng thái " + ticket.getStatus()
             );
         }
-
-        ticketRepository.lockTicketRowById(ticket.getTicketId());
 
         List<TicketStep> allSteps = ticketStepRepository.findByTicketTicketId(ticket.getTicketId())
                 .stream()

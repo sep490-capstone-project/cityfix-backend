@@ -28,7 +28,7 @@ public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
     @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile", "createdByManager", "createdByManager.userProfile"})
     List<TicketStep> findByTicketTicketId(UUID ticketId);
 
-    @EntityGraph(attributePaths = {"ticket", "step", "assignee", "assignee.userProfile", "assignee.userDepartments", "assignee.userDepartments.department"})
+    @EntityGraph(attributePaths = {"ticket", "step", "assignee", "assignee.userProfile", "assignee.userDepartments", "assignee.userDepartments.department", "createdByManager", "createdByManager.userProfile"})
     List<TicketStep> findByTicketTicketIdIn(java.util.Collection<UUID> ticketIds);
 
     @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile", "createdByManager", "createdByManager.userProfile"})
@@ -44,6 +44,7 @@ public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
 
     List<TicketStep> findByTicketTicketIdAndStatusInOrderByCreatedAtAscIdAsc(UUID ticketId, List<AssignmentStatus> statuses);
 
+    @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile", "createdByManager", "createdByManager.userProfile"})
     List<TicketStep> findByTicketTicketIdOrderByCreatedAtAsc(UUID ticketId);
 
     List<TicketStep> findByTicketTicketIdAndStatusIn(UUID ticketId, List<AssignmentStatus> statuses);

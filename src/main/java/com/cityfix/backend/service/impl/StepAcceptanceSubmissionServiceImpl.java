@@ -26,6 +26,8 @@ import com.cityfix.backend.service.NotificationService;
 import com.cityfix.backend.service.StepAcceptanceSubmissionService;
 import com.cityfix.backend.service.TicketWorkflowEngine;
 import com.cityfix.backend.util.SecurityUtils;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -56,6 +58,9 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
     private final CloudinaryDocumentStorageService documentStorageService;
     private final TicketWorkflowEngine ticketWorkflowEngine;
     private final NotificationService notificationService;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     @Override
     @Transactional
@@ -194,12 +199,29 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
         if (step == null || step.isDeleted()) {
             throw new AppException(ErrorCode.STEP_NOT_FOUND);
         }
+        if (entityManager != null && entityManager.contains(step)) {
+            entityManager.refresh(step);
+        }
 
         managerDepartmentAccessValidator.validateStepAccess(currentUser, step, true);
 
         String reviewNote = normalizeNote(request.getReviewNote());
         if (request.getStatus() == StepAcceptanceStatus.REJECTED && reviewNote == null) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Vui lòng nhập lý do từ chối (reviewNote) khi REJECTED");
+        }
+
+        boolean approved = request.getStatus() == StepAcceptanceStatus.APPROVED;
+        if (approved) {
+            if (ticketStepSubStepRepository != null
+                    && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step.getId())) {
+                throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
+            }
+            if (step.getStatus() != AssignmentStatus.IN_PROGRESS) {
+                throw new AppException(
+                        ErrorCode.INVALID_STATUS_TRANSITION,
+                        "Chỉ có thể phê duyệt tài liệu khi bước đang ở trạng thái IN_PROGRESS"
+                );
+            }
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -210,23 +232,16 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
         StepAcceptanceSubmission saved = submissionRepository.save(submission);
         StepAcceptanceSubmission target = saved != null ? saved : submission;
 
-        boolean approved = request.getStatus() == StepAcceptanceStatus.APPROVED;
         if (approved) {
-            if (ticketStepSubStepRepository != null
-                    && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step.getId())) {
-                throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
+            step.setStatus(AssignmentStatus.COMPLETED);
+            if (step.getStartedAt() == null) {
+                step.setStartedAt(now);
             }
-            if (step.getStatus() != AssignmentStatus.COMPLETED) {
-                step.setStatus(AssignmentStatus.COMPLETED);
-                if (step.getStartedAt() == null) {
-                    step.setStartedAt(now);
-                }
-                if (step.getCompletedAt() == null) {
-                    step.setCompletedAt(now);
-                }
-                step.setUpdatedAt(now);
-                ticketStepRepository.save(step);
+            if (step.getCompletedAt() == null) {
+                step.setCompletedAt(now);
             }
+            step.setUpdatedAt(now);
+            ticketStepRepository.save(step);
             if (ticketWorkflowEngine != null) {
                 ticketWorkflowEngine.handleStepCompletion(step.getId());
             }
@@ -258,8 +273,21 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
     @Transactional
     public void deleteSubmission(UUID submissionId) {
         User currentUser = getCurrentUser();
-        StepAcceptanceSubmission submission = submissionRepository.findBySubmissionIdAndIsDeletedFalse(submissionId)
+        StepAcceptanceSubmission initialSubmission = submissionRepository.findBySubmissionIdAndIsDeletedFalse(submissionId)
                 .orElseThrow(() -> new AppException(ErrorCode.STEP_ACCEPTANCE_NOT_FOUND));
+
+        TicketStep initialStep = initialSubmission.getTicketStep();
+        if (initialStep != null && initialStep.getTicket() != null
+                && initialStep.getTicket().getTicketId() != null && ticketRepository != null) {
+            ticketRepository.lockTicketRowById(initialStep.getTicket().getTicketId())
+                    .orElseThrow(() -> new AppException(ErrorCode.TICKET_NOT_FOUND));
+        }
+
+        StepAcceptanceSubmission submission = submissionRepository.findBySubmissionIdForUpdate(submissionId)
+                .orElseThrow(() -> new AppException(ErrorCode.STEP_ACCEPTANCE_NOT_FOUND));
+        if (submission.isDeleted()) {
+            throw new AppException(ErrorCode.STEP_ACCEPTANCE_NOT_FOUND);
+        }
 
         TicketStep step = submission.getTicketStep();
         if (isRole(currentUser, "STAFF")) {

@@ -366,6 +366,8 @@ class AdditionalTicketStepServiceImplTest {
     @DisplayName("updateAndDelete_blocksAdminFlowOtherManagerAndCompletedStatus")
     void updateAndDelete_blocksAdminFlowOtherManagerAndCompletedStatus() {
         authenticateAs(managerA);
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(ticketRepository.findById(ticket.getTicketId())).thenReturn(Optional.of(ticket));
 
         TicketStep adminStep = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(null).status(AssignmentStatus.ASSIGNED).build();
         when(ticketStepRepository.findById(adminStep.getId())).thenReturn(Optional.of(adminStep));

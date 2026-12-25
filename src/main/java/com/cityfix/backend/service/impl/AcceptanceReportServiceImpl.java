@@ -233,8 +233,20 @@ public class AcceptanceReportServiceImpl implements AcceptanceReportService {
     @Transactional
     public void deleteAcceptanceReport(UUID reportId) {
         User currentUser = getCurrentUser();
+        AcceptanceReport initialReport = acceptanceReportRepository.findByReportIdAndIsDeletedFalse(reportId)
+                .orElseThrow(() -> new AppException(ErrorCode.ACCEPTANCE_REPORT_NOT_FOUND));
+
+        Ticket initialTicket = initialReport.getTicket();
+        if (initialTicket != null && initialTicket.getTicketId() != null) {
+            ticketRepository.lockTicketRowById(initialTicket.getTicketId())
+                    .orElseThrow(() -> new AppException(ErrorCode.TICKET_NOT_FOUND));
+        }
+
         AcceptanceReport report = acceptanceReportRepository.findByReportIdAndIsDeletedFalse(reportId)
                 .orElseThrow(() -> new AppException(ErrorCode.ACCEPTANCE_REPORT_NOT_FOUND));
+        if (entityManager != null && entityManager.contains(report)) {
+            entityManager.refresh(report);
+        }
 
         if (!isRole(currentUser, "ADMIN")) {
             managerDepartmentAccessValidator.validateTicketAccess(currentUser, report.getTicket());

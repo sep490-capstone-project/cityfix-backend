@@ -432,6 +432,11 @@ class TicketStepServiceImplTest {
         mockCurrentUser(managerUser);
         step.setCreatedByManager(managerUser);
         step.setStatus(AssignmentStatus.ASSIGNED);
+        if (step.getTicket() != null) {
+            UUID tid = step.getTicket().getTicketId();
+            when(ticketRepository.lockTicketRowById(tid)).thenReturn(Optional.of(tid));
+            when(ticketRepository.findById(tid)).thenReturn(Optional.of(step.getTicket()));
+        }
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
         doThrow(new AppException(ErrorCode.FORBIDDEN))
                 .when(managerDepartmentAccessValidator).validateStepAccess(managerUser, step, false);

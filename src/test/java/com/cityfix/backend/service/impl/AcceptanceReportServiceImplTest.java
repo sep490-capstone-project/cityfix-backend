@@ -412,11 +412,13 @@ class AcceptanceReportServiceImplTest {
                 .cloudinaryPublicId("cityfix/acceptance-reports/v1.pdf")
                 .build();
         when(acceptanceReportRepository.findByReportIdAndIsDeletedFalse(reportId)).thenReturn(Optional.of(report));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
 
         service.deleteAcceptanceReport(reportId);
 
         assertThat(report.isDeleted()).isTrue();
         assertThat(report.isLocked()).isTrue();
+        verify(ticketRepository).lockTicketRowById(ticket.getTicketId());
         verify(acceptanceReportRepository).save(report);
         verify(documentStorageService).deleteRawFileQuietly("cityfix/acceptance-reports/v1.pdf");
     }
@@ -434,6 +436,7 @@ class AcceptanceReportServiceImplTest {
                 .cloudinaryPublicId("cityfix/acceptance-reports/v2.pdf")
                 .build();
         when(acceptanceReportRepository.findByReportIdAndIsDeletedFalse(reportId)).thenReturn(Optional.of(completedReport));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
 
         assertThatThrownBy(() -> service.deleteAcceptanceReport(reportId))
                 .isInstanceOf(AppException.class)

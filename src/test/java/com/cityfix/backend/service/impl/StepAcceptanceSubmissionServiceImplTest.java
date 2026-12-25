@@ -286,6 +286,38 @@ class StepAcceptanceSubmissionServiceImplTest {
     }
 
     @Test
+    @DisplayName("reviewSubmission_approvedWhenStepNotInProgress_throwsInvalidStatusTransition")
+    void reviewSubmission_approvedWhenStepNotInProgress_throwsInvalidStatusTransition() {
+        authenticateAs(manager);
+        step.setStatus(AssignmentStatus.CANCELLED);
+        StepAcceptanceSubmission submission = StepAcceptanceSubmission.builder()
+                .submissionId(UUID.randomUUID())
+                .ticketStep(step)
+                .submittedBy(staff1)
+                .status(StepAcceptanceStatus.PENDING)
+                .fileName("step1.pdf")
+                .build();
+        when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(submissionRepository.findBySubmissionIdForUpdate(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
+        when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step.getId())).thenReturn(false);
+
+        ReviewStepAcceptanceRequest req = ReviewStepAcceptanceRequest.builder()
+                .status(StepAcceptanceStatus.APPROVED)
+                .build();
+
+        assertThatThrownBy(() -> service.reviewSubmission(submission.getSubmissionId(), req))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_STATUS_TRANSITION);
+
+        verify(submissionRepository, never()).save(any());
+        verify(ticketWorkflowEngine, never()).handleStepCompletion(any());
+    }
+
+    @Test
     @DisplayName("downloadSubmissionPdf_unauthorizedStaff_throwsForbidden")
     void downloadSubmissionPdf_unauthorizedStaff_throwsForbidden() {
         authenticateAs(staff2);
@@ -338,6 +370,9 @@ class StepAcceptanceSubmissionServiceImplTest {
                 .build();
         when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(submission.getSubmissionId()))
                 .thenReturn(Optional.of(submission));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(submissionRepository.findBySubmissionIdForUpdate(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
 
         service.deleteSubmission(submission.getSubmissionId());
 
@@ -359,6 +394,9 @@ class StepAcceptanceSubmissionServiceImplTest {
                 .cloudinaryPublicId("cityfix/acceptance-steps/staff-pending.pdf")
                 .build();
         when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(submissionRepository.findBySubmissionIdForUpdate(submission.getSubmissionId()))
                 .thenReturn(Optional.of(submission));
 
         org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
@@ -395,6 +433,9 @@ class StepAcceptanceSubmissionServiceImplTest {
                 .build();
         when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(submission.getSubmissionId()))
                 .thenReturn(Optional.of(submission));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(submissionRepository.findBySubmissionIdForUpdate(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
 
         assertThatThrownBy(() -> service.deleteSubmission(submission.getSubmissionId()))
                 .isInstanceOf(AppException.class)
@@ -418,6 +459,9 @@ class StepAcceptanceSubmissionServiceImplTest {
                 .build();
         when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(rejectedSubmission.getSubmissionId()))
                 .thenReturn(Optional.of(rejectedSubmission));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(submissionRepository.findBySubmissionIdForUpdate(rejectedSubmission.getSubmissionId()))
+                .thenReturn(Optional.of(rejectedSubmission));
 
         assertThatThrownBy(() -> service.deleteSubmission(rejectedSubmission.getSubmissionId()))
                 .isInstanceOf(AppException.class)
@@ -432,6 +476,8 @@ class StepAcceptanceSubmissionServiceImplTest {
                 .cloudinaryPublicId("cityfix/acceptance-steps/approved.pdf")
                 .build();
         when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(approvedSubmission.getSubmissionId()))
+                .thenReturn(Optional.of(approvedSubmission));
+        when(submissionRepository.findBySubmissionIdForUpdate(approvedSubmission.getSubmissionId()))
                 .thenReturn(Optional.of(approvedSubmission));
 
         assertThatThrownBy(() -> service.deleteSubmission(approvedSubmission.getSubmissionId()))
@@ -455,6 +501,9 @@ class StepAcceptanceSubmissionServiceImplTest {
                 .cloudinaryPublicId("cityfix/acceptance-steps/approved-locked.pdf")
                 .build();
         when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(submissionRepository.findBySubmissionIdForUpdate(submission.getSubmissionId()))
                 .thenReturn(Optional.of(submission));
 
         // Manager bị chặn

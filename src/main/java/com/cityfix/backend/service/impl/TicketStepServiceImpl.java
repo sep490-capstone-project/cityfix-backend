@@ -352,21 +352,19 @@ public class TicketStepServiceImpl implements TicketStepService {
             );
         }
 
-        TicketStep targetStep = ticketStepRepository.findById(ticketStepId)
+        TicketStep initialStep = ticketStepRepository.findById(ticketStepId)
                 .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
-        if (targetStep.isDeleted()) {
+        if (initialStep.isDeleted()) {
             throw new AppException(ErrorCode.STEP_NOT_FOUND);
         }
 
-        validateAdditionalStepOwnerAndMutable(targetStep, currentUser);
-
-        Ticket initialTicket = targetStep.getTicket();
+        Ticket initialTicket = initialStep.getTicket();
         if (initialTicket == null || initialTicket.getTicketId() == null) {
             throw new AppException(ErrorCode.TICKET_NOT_FOUND);
         }
         UUID ticketId = initialTicket.getTicketId();
-        managerDepartmentAccessValidator.validateTicketAccess(currentUser, initialTicket);
 
+        // Khóa Ticket cha trước, sau đó reload bản ghi mới nhất từ DB rồi mới kiểm tra quyền & trạng thái
         ticketRepository.lockTicketRowById(ticketId)
                 .orElseThrow(() -> new AppException(ErrorCode.TICKET_NOT_FOUND));
         Ticket ticket = ticketRepository.findById(ticketId)
@@ -374,7 +372,17 @@ public class TicketStepServiceImpl implements TicketStepService {
         if (entityManager != null && entityManager.contains(ticket)) {
             entityManager.refresh(ticket);
         }
+        TicketStep targetStep = ticketStepRepository.findById(ticketStepId)
+                .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
+        if (entityManager != null && entityManager.contains(targetStep)) {
+            entityManager.refresh(targetStep);
+        }
+        if (targetStep.isDeleted()) {
+            throw new AppException(ErrorCode.STEP_NOT_FOUND);
+        }
 
+        validateAdditionalStepOwnerAndMutable(targetStep, currentUser);
+        managerDepartmentAccessValidator.validateTicketAccess(currentUser, ticket);
         validateTicketMutableForAdditionalSteps(ticket, false);
 
         LocalDateTime now = LocalDateTime.now();
@@ -762,17 +770,15 @@ public class TicketStepServiceImpl implements TicketStepService {
             throw new AppException(ErrorCode.FORBIDDEN);
         }
 
-        TicketStep step = ticketStepRepository.findById(stepId)
+        TicketStep initialStep = ticketStepRepository.findById(stepId)
                 .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
-        if (step.isDeleted()) {
+        if (initialStep.isDeleted()) {
             throw new AppException(ErrorCode.STEP_NOT_FOUND);
         }
 
-        validateAdditionalStepOwnerAndMutable(step, currentUser);
-        managerDepartmentAccessValidator.validateStepAccess(currentUser, step, false);
-
-        Ticket initialTicket = step.getTicket();
+        Ticket initialTicket = initialStep.getTicket();
         Ticket ticket = initialTicket;
+        TicketStep step = initialStep;
         if (initialTicket != null && initialTicket.getTicketId() != null) {
             UUID ticketId = initialTicket.getTicketId();
             ticketRepository.lockTicketRowById(ticketId)
@@ -782,6 +788,19 @@ public class TicketStepServiceImpl implements TicketStepService {
             if (entityManager != null && entityManager.contains(ticket)) {
                 entityManager.refresh(ticket);
             }
+            step = ticketStepRepository.findById(stepId)
+                    .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
+            if (entityManager != null && entityManager.contains(step)) {
+                entityManager.refresh(step);
+            }
+            if (step.isDeleted()) {
+                throw new AppException(ErrorCode.STEP_NOT_FOUND);
+            }
+        }
+
+        validateAdditionalStepOwnerAndMutable(step, currentUser);
+        managerDepartmentAccessValidator.validateStepAccess(currentUser, step, false);
+        if (ticket != null) {
             validateTicketMutableForAdditionalSteps(ticket, false);
         }
 
