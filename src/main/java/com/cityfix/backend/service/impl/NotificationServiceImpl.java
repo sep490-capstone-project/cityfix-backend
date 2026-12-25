@@ -1237,4 +1237,82 @@ public class NotificationServiceImpl implements NotificationService {
                 .createdAt(target.getCreatedAt() != null ? target.getCreatedAt() : ZonedDateTime.now())
                 .build();
     }
+
+    @Override
+    @Transactional
+    public void notifyStepAcceptanceSubmitted(TicketStep step, User staff) {
+        if (step == null || step.getTicket() == null) {
+            return;
+        }
+        Ticket ticket = step.getTicket();
+        String stepName = resolveStepName(step);
+        String staffName = staff != null && staff.getFullName() != null ? staff.getFullName() : "Nhân viên";
+        List<User> managers = resolveDepartmentManagers(staff);
+        if (managers.isEmpty()) {
+            return;
+        }
+        String title = "Nhân viên đã nộp tài liệu nghiệm thu bước xử lý";
+        String content = staffName + " vừa nộp tệp PDF nghiệm thu cho bước '" + stepName + "'"
+                + resolveLocationSuffix(ticket) + ". Vui lòng kiểm tra và xác nhận.";
+        createAndSendNotification(ticket, managers, title, content);
+    }
+
+    @Override
+    @Transactional
+    public void notifyStepAcceptanceReviewed(TicketStep step, User manager, boolean approved, String reviewNote) {
+        if (step == null || step.getTicket() == null || step.getAssignee() == null) {
+            return;
+        }
+        Ticket ticket = step.getTicket();
+        String stepName = resolveStepName(step);
+        String noteSuffix = (reviewNote != null && !reviewNote.isBlank()) ? " Ghi chú: " + reviewNote.trim() : "";
+        String title = approved
+                ? "Tài liệu nghiệm thu bước đã được phê duyệt"
+                : "Tài liệu nghiệm thu bước bị từ chối";
+        String content = approved
+                ? "Quản lý đã phê duyệt tài liệu nghiệm thu cho bước '" + stepName + "'" + resolveLocationSuffix(ticket) + "." + noteSuffix
+                : "Quản lý đã từ chối tài liệu nghiệm thu cho bước '" + stepName + "'" + resolveLocationSuffix(ticket) + ". Vui lòng kiểm tra và nộp lại." + noteSuffix;
+        createAndSendNotification(ticket, List.of(step.getAssignee()), title, content);
+    }
+
+    @Override
+    @Transactional
+    public void notifyAcceptanceReportCreated(Ticket ticket, int version, User manager, Collection<User> staffs) {
+        if (ticket == null || staffs == null || staffs.isEmpty()) {
+            return;
+        }
+        String title = "Yêu cầu xác nhận biên bản nghiệm thu tổng (v" + version + ")";
+        String content = "Quản lý vừa tạo biên bản nghiệm thu tổng phiên bản v" + version
+                + " cho sự cố" + resolveLocationSuffix(ticket)
+                + ". Vui lòng kiểm tra tài liệu PDF và xác nhận đồng thuận (CONFIRMED) hoặc gửi phản hồi tranh chấp (DISPUTED).";
+        createAndSendNotification(ticket, staffs, title, content);
+    }
+
+    @Override
+    @Transactional
+    public void notifyAcceptanceReportDisputed(Ticket ticket, int version, User staff, User manager, String disputeReason) {
+        if (ticket == null || manager == null) {
+            return;
+        }
+        String staffName = staff != null && staff.getFullName() != null ? staff.getFullName() : "Nhân viên";
+        String reasonSuffix = (disputeReason != null && !disputeReason.isBlank()) ? " Lý do: " + disputeReason.trim() : "";
+        String title = "Cảnh báo tranh chấp biên bản nghiệm thu tổng (v" + version + ")";
+        String content = staffName + " đã gửi phản hồi TRANH CHẤP (DISPUTED) đối với biên bản nghiệm thu tổng v" + version
+                + " của sự cố" + resolveLocationSuffix(ticket) + "." + reasonSuffix
+                + " Vui lòng kiểm tra lại và cập nhật phiên bản biên bản mới nếu cần.";
+        createAndSendNotification(ticket, List.of(manager), title, content);
+    }
+
+    @Override
+    @Transactional
+    public void notifyAcceptanceReportCompleted(Ticket ticket, int version, User finalStaff, Collection<User> participants) {
+        if (ticket == null || participants == null || participants.isEmpty()) {
+            return;
+        }
+        String title = "Biên bản nghiệm thu tổng (v" + version + ") đã hoàn tất đồng thuận";
+        String content = "100% nhân sự tham gia đã xác nhận đồng thuận biên bản nghiệm thu tổng v" + version
+                + " cho sự cố" + resolveLocationSuffix(ticket)
+                + ". Sự cố đã chính thức chuyển sang trạng thái Hoàn thành (COMPLETED).";
+        createAndSendNotification(ticket, participants, title, content);
+    }
 }

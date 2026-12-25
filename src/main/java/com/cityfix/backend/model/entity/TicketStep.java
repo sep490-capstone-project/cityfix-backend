@@ -41,6 +41,14 @@ public class TicketStep {
     @JoinColumn(name = "assignee_id")
     private User assignee;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "created_by_manager_id")
+    private User createdByManager;
+
+    public boolean isAdditionalStep() {
+        return this.createdByManager != null;
+    }
+
     @BatchSize(size = 20)
     @Builder.Default
     @OneToMany(mappedBy = "ticketStep", cascade = CascadeType.ALL, orphanRemoval = true)

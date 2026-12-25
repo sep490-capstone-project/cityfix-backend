@@ -61,6 +61,8 @@ class TicketStepServiceImplTest {
     @Mock
     private com.cityfix.backend.repository.TicketStepSubStepRepository ticketStepSubStepRepository;
     @Mock
+    private com.cityfix.backend.repository.StepAcceptanceSubmissionRepository stepAcceptanceSubmissionRepository;
+    @Mock
     private com.cityfix.backend.repository.UserDepartmentRepository userDepartmentRepository;
     @Mock
     private SecurityContext securityContext;
@@ -209,26 +211,28 @@ class TicketStepServiceImplTest {
     }
 
     @Test
-    @DisplayName("updateTicketStepStatus_resolved_withoutEvidence_throwsEvidenceRequired")
+    @DisplayName("updateTicketStepStatus_resolved_withoutActivePdf_throwsStepAcceptancePdfRequired")
     void updateTicketStepStatus_resolved_withoutEvidence_throwsEvidenceRequired() {
         mockCurrentUser(staffUser);
         step.setStatus(AssignmentStatus.IN_PROGRESS);
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
-        when(resolutionEvidenceRepository.existsByTicketStep_Id(stepId)).thenReturn(false);
+        when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
+                eq(stepId), anyCollection())).thenReturn(false);
 
         assertThatThrownBy(() -> ticketStepService.updateTicketStepStatus(stepId, AssignmentStatus.RESOLVED))
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
-                .isEqualTo(ErrorCode.EVIDENCE_REQUIRED);
+                .isEqualTo(ErrorCode.STEP_ACCEPTANCE_PDF_REQUIRED);
     }
 
     @Test
-    @DisplayName("updateTicketStepStatus_resolved_withEvidence_success")
+    @DisplayName("updateTicketStepStatus_resolved_withActivePdf_success")
     void updateTicketStepStatus_resolved_withEvidence_success() {
         mockCurrentUser(staffUser);
         step.setStatus(AssignmentStatus.IN_PROGRESS);
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
-        when(resolutionEvidenceRepository.existsByTicketStep_Id(stepId)).thenReturn(true);
+        when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
+                eq(stepId), anyCollection())).thenReturn(true);
         when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         TicketStepResponse mockResponse = TicketStepResponse.builder().id(stepId).status(AssignmentStatus.RESOLVED).build();
@@ -329,7 +333,8 @@ class TicketStepServiceImplTest {
         java.time.LocalDateTime expectedDeadline = java.time.LocalDateTime.now().plusHours(48);
 
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
-        when(resolutionEvidenceRepository.existsByTicketStep_Id(stepId)).thenReturn(true);
+        when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
+                eq(stepId), anyCollection())).thenReturn(true);
         when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(ticketService.calculateTicketDeadline(ticket)).thenReturn(expectedDeadline);
 
@@ -409,6 +414,15 @@ class TicketStepServiceImplTest {
     @DisplayName("deleteTicketStep_whenCurrentUserIsManager_success")
     void deleteTicketStep_whenCurrentUserIsManager_success() {
         mockCurrentUser(managerUser);
+        step.setCreatedByManager(managerUser);
+        step.setStatus(AssignmentStatus.ASSIGNED);
+        if (step.getTicket() != null) {
+            step.getTicket().setStatus(com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS);
+            UUID tid = step.getTicket().getTicketId();
+            when(ticketRepository.lockTicketRowById(tid)).thenReturn(Optional.of(tid));
+            when(ticketRepository.findById(tid)).thenReturn(Optional.of(step.getTicket()));
+            when(ticketStepRepository.findByTicketTicketId(tid)).thenReturn(List.of(step));
+        }
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
 
         ticketStepService.deleteTicketStep(stepId);
@@ -421,6 +435,13 @@ class TicketStepServiceImplTest {
     @DisplayName("deleteTicketStep_whenTicketOutsideManagerDepartment_throwsForbidden")
     void deleteTicketStep_whenTicketOutsideManagerDepartment_throwsForbidden() {
         mockCurrentUser(managerUser);
+        step.setCreatedByManager(managerUser);
+        step.setStatus(AssignmentStatus.ASSIGNED);
+        if (step.getTicket() != null) {
+            UUID tid = step.getTicket().getTicketId();
+            when(ticketRepository.lockTicketRowById(tid)).thenReturn(Optional.of(tid));
+            when(ticketRepository.findById(tid)).thenReturn(Optional.of(step.getTicket()));
+        }
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
         doThrow(new AppException(ErrorCode.FORBIDDEN))
                 .when(managerDepartmentAccessValidator).validateStepAccess(managerUser, step, false);

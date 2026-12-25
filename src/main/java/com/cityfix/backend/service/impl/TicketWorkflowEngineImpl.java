@@ -75,6 +75,7 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
     private final WorkflowStepRepository workflowStepRepository;
     private final SubStepRepository subStepRepository;
     private final TicketStepSubStepRepository ticketStepSubStepRepository;
+    private final com.cityfix.backend.repository.StepAcceptanceSubmissionRepository stepAcceptanceSubmissionRepository;
     private final RoutingRuleRepository routingRuleRepository;
     private final LocationService locationService;
     private final JurisdictionResolutionService jurisdictionResolutionService;
@@ -208,19 +209,23 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
 
         if (allStepsCompleted) {
             TicketStatus prevStatus = ticket.getStatus();
-            ticket.setStatus(TicketStatus.COMPLETED);
-            ticketRepository.save(ticket);
+            if (ticket.getStatus() != TicketStatus.RESOLVED && ticket.getStatus() != TicketStatus.COMPLETED) {
+                ticket.setStatus(TicketStatus.RESOLVED);
+                ticketRepository.save(ticket);
 
-            User actor = completedStep.getAssignee() != null ? completedStep.getAssignee() : ticket.getUser();
-            TicketHistory history = ticketHistoryMapper.toTicketHistory(
-                    ticket, actor, ActionType.CLOSED, prevStatus, TicketStatus.COMPLETED,
-                    "Tất cả các bước xử lý của vé đã được quản lý xác nhận hoàn thành. Sự cố chuyển sang trạng thái Hoàn thành."
-            );
-            ticketHistoryRepository.save(history);
+                User actor = completedStep.getAssignee() != null ? completedStep.getAssignee() : ticket.getUser();
+                TicketHistory history = ticketHistoryMapper.toTicketHistory(
+                        ticket, actor, ActionType.CLOSED, prevStatus, TicketStatus.RESOLVED,
+                        "Tất cả các bước xử lý của vé đã được quản lý phê duyệt hoàn thành. Sự cố chuyển sang trạng thái Đã giải quyết, chờ lập biên bản nghiệm thu tổng."
+                );
+                ticketHistoryRepository.save(history);
+            }
 
             notificationService.notifyStepCompleted(completedStep, completedStep.getAssignee(), true);
-            notificationService.notifySosTicketStatusChanged(ticket, prevStatus, TicketStatus.COMPLETED);
-            log.info("Ticket {} - All steps COMPLETED. Ticket marked as COMPLETED.", ticketId);
+            if (prevStatus != TicketStatus.RESOLVED && prevStatus != TicketStatus.COMPLETED) {
+                notificationService.notifySosTicketStatusChanged(ticket, prevStatus, TicketStatus.RESOLVED);
+            }
+            log.info("Ticket {} - All steps COMPLETED. Ticket kept at RESOLVED awaiting Layer 2 acceptance.", ticketId);
         } else if (allStepsResolved) {
             TicketStatus prevStatus = ticket.getStatus();
             if (ticket.getStatus() != TicketStatus.RESOLVED) {
@@ -368,6 +373,34 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
                     }
                 }
                 ticketStepSubStepRepository.saveAll(completedSubSteps);
+            }
+        }
+
+        // Tự động chuyển các PDF nghiệm thu đang PENDING của các bước phụ thuộc phía sau bị cascade reset sang REJECTED
+        if (stepAcceptanceSubmissionRepository != null && !stepsToRevert.isEmpty()) {
+            Set<UUID> revertedStepIds = stepsToRevert.stream()
+                    .map(TicketStep::getId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+            if (!revertedStepIds.isEmpty()) {
+                List<StepAcceptanceSubmission> stalePendingSubmissions =
+                        stepAcceptanceSubmissionRepository.findByTicketStep_IdInAndStatusAndIsDeletedFalse(
+                                revertedStepIds, com.cityfix.backend.model.enums.StepAcceptanceStatus.PENDING
+                        );
+                if (stalePendingSubmissions != null && !stalePendingSubmissions.isEmpty()) {
+                    LocalDateTime rejectTime = LocalDateTime.now();
+                    String reopenedName = (reopenedStep.getStep() != null && reopenedStep.getStep().getStepName() != null)
+                            ? reopenedStep.getStep().getStepName()
+                            : String.valueOf(reopenedStep.getId());
+                    String autoRejectNote = "Tự động từ chối do bước tiên quyết '" + reopenedName + "' bị yêu cầu làm lại.";
+                    for (StepAcceptanceSubmission stale : stalePendingSubmissions) {
+                        stale.setStatus(com.cityfix.backend.model.enums.StepAcceptanceStatus.REJECTED);
+                        stale.setReviewedBy(actor);
+                        stale.setReviewedAt(rejectTime);
+                        stale.setReviewNote(autoRejectNote);
+                    }
+                    stepAcceptanceSubmissionRepository.saveAll(stalePendingSubmissions);
+                }
             }
         }
 

@@ -19,6 +19,9 @@ public class TicketStepResponse {
     private String stepName;
     private UUID assigneeId;
     private String assigneeName;
+    private UUID createdByManagerId;
+    private String createdByManagerName;
+    private boolean isAdditionalStep;
     private AssignmentStatus status;
     private Integer stepNumber;
     private java.util.List<UUID> dependsOnStepIds;
