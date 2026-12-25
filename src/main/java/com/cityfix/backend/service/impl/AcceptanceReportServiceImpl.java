@@ -225,7 +225,7 @@ public class AcceptanceReportServiceImpl implements AcceptanceReportService {
 
         validateTicketReadAccess(currentUser, report.getTicket());
 
-        byte[] bytes = documentStorageService.downloadPdf(report.getFileUrl());
+        byte[] bytes = documentStorageService.downloadPdf(report.getCloudinaryPublicId());
         return new PdfDownloadPayload(bytes, report.getFileName(), bytes.length);
     }
 
@@ -290,8 +290,10 @@ public class AcceptanceReportServiceImpl implements AcceptanceReportService {
             entityManager.refresh(report);
         }
 
-        if (report.isLocked() || report.getStatus() == AcceptanceReportStatus.COMPLETED
-                || report.getStatus() == AcceptanceReportStatus.SUPERSEDED) {
+        if (report.isLocked()
+                || report.getStatus() == AcceptanceReportStatus.COMPLETED
+                || report.getStatus() == AcceptanceReportStatus.SUPERSEDED
+                || report.getStatus() == AcceptanceReportStatus.DISPUTED) {
             throw new AppException(ErrorCode.ACCEPTANCE_REPORT_LOCKED);
         }
 
@@ -304,6 +306,10 @@ public class AcceptanceReportServiceImpl implements AcceptanceReportService {
         AcceptanceConfirmation confirmation = acceptanceConfirmationRepository
                 .findByReport_ReportIdAndStaff_UserId(reportId, currentUser.getUserId())
                 .orElseThrow(() -> new AppException(ErrorCode.ACCEPTANCE_CONFIRMATION_NOT_FOUND));
+
+        if (confirmation.getStatus() != AcceptanceConfirmationStatus.PENDING) {
+            throw new AppException(ErrorCode.ACCEPTANCE_CONFIRMATION_ALREADY_RESPONDED);
+        }
 
         LocalDateTime now = LocalDateTime.now();
         confirmation.setStatus(request.getStatus());
@@ -531,7 +537,7 @@ public class AcceptanceReportServiceImpl implements AcceptanceReportService {
                 .version(report.getVersion())
                 .createdById(report.getCreatedBy() != null ? report.getCreatedBy().getUserId() : null)
                 .createdByName(report.getCreatedBy() != null ? report.getCreatedBy().getFullName() : null)
-                .fileUrl(report.getFileUrl())
+                .downloadUrl(report.getReportId() != null ? "/api/v1/tickets/acceptance-reports/" + report.getReportId() + "/download" : null)
                 .fileName(report.getFileName())
                 .fileSize(report.getFileSize())
                 .note(report.getNote())

@@ -88,6 +88,8 @@ class ManagerTicketServiceImplTest {
     @Mock
     private TicketStepSubStepRepository ticketStepSubStepRepository;
     @Mock
+    private StepAcceptanceSubmissionRepository stepAcceptanceSubmissionRepository;
+    @Mock
     private SecurityContext securityContext;
 
     @InjectMocks
@@ -1561,6 +1563,29 @@ class ManagerTicketServiceImplTest {
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.TICKET_STEP_IMMUTABLE_ADMIN_FLOW);
+    }
+
+    @Test
+    @DisplayName("updateTicketStepDependencies_whenSubmissionApproved_throwsStatusLocked")
+    void updateTicketStepDependencies_whenSubmissionApproved_throwsStatusLocked() {
+        mockCurrentUser(managerUser);
+        TicketStep approvedStep = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .createdByManager(managerUser)
+                .status(AssignmentStatus.IN_PROGRESS)
+                .build();
+        when(ticketStepRepository.findById(approvedStep.getId())).thenReturn(Optional.of(approvedStep));
+        when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusAndIsDeletedFalse(
+                approvedStep.getId(), com.cityfix.backend.model.enums.StepAcceptanceStatus.APPROVED))
+                .thenReturn(true);
+
+        UpdateTicketStepDependenciesRequest request = new UpdateTicketStepDependenciesRequest(List.of());
+
+        assertThatThrownBy(() -> managerTicketService.updateTicketStepDependencies(approvedStep.getId(), request))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.TICKET_STEP_STATUS_LOCKED);
     }
 
     @Test

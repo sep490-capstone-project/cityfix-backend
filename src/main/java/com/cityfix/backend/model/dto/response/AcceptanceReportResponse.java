@@ -20,7 +20,7 @@ public class AcceptanceReportResponse {
     private Integer version;
     private UUID createdById;
     private String createdByName;
-    private String fileUrl;
+    private String downloadUrl;
     private String fileName;
     private Long fileSize;
     private String note;

@@ -453,6 +453,11 @@ public enum ErrorCode {
             "Bạn không nằm trong danh sách nhân sự xác nhận của biên bản nghiệm thu này"
     ),
 
+    ACCEPTANCE_CONFIRMATION_ALREADY_RESPONDED(
+            HttpStatus.CONFLICT,
+            "Bạn đã gửi phản hồi cho phiên bản biên bản nghiệm thu này rồi, không thể ghi đè"
+    ),
+
     TICKET_STEP_IMMUTABLE_ADMIN_FLOW(
             HttpStatus.FORBIDDEN,
             "Không thể chỉnh sửa hoặc xóa bước xử lý thuộc quy trình gốc của hệ thống"

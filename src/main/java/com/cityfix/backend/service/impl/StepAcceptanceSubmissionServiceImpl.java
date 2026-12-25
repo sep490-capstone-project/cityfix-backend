@@ -17,6 +17,7 @@ import com.cityfix.backend.model.enums.StepAcceptanceStatus;
 import com.cityfix.backend.model.enums.TicketStatus;
 import com.cityfix.backend.repository.StepAcceptanceSubmissionRepository;
 import com.cityfix.backend.repository.TicketHistoryRepository;
+import com.cityfix.backend.repository.TicketRepository;
 import com.cityfix.backend.repository.TicketStepRepository;
 import com.cityfix.backend.repository.TicketStepSubStepRepository;
 import com.cityfix.backend.repository.UserRepository;
@@ -45,6 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmissionService {
 
     private final StepAcceptanceSubmissionRepository submissionRepository;
+    private final TicketRepository ticketRepository;
     private final TicketStepRepository ticketStepRepository;
     private final TicketStepSubStepRepository ticketStepSubStepRepository;
     private final UserRepository userRepository;
@@ -64,6 +66,13 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
 
         if (step.isDeleted() || step.getStatus() == AssignmentStatus.CANCELLED) {
             throw new AppException(ErrorCode.STEP_NOT_FOUND);
+        }
+
+        if (step.getStatus() != AssignmentStatus.IN_PROGRESS) {
+            throw new AppException(
+                    ErrorCode.INVALID_STATUS_TRANSITION,
+                    "Bước xử lý phải ở trạng thái IN_PROGRESS trước khi nộp tài liệu nghiệm thu"
+            );
         }
 
         if (step.getAssignee() == null || !Objects.equals(step.getAssignee().getUserId(), currentUser.getUserId())) {
@@ -146,7 +155,7 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
 
         validateReadAccess(currentUser, submission.getTicketStep());
 
-        byte[] bytes = documentStorageService.downloadPdf(submission.getFileUrl());
+        byte[] bytes = documentStorageService.downloadPdf(submission.getCloudinaryPublicId());
         return new PdfDownloadPayload(bytes, submission.getFileName(), bytes.length);
     }
 
@@ -160,7 +169,21 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
         }
 
         User currentUser = getCurrentUser();
-        StepAcceptanceSubmission submission = submissionRepository.findBySubmissionIdAndIsDeletedFalse(submissionId)
+        StepAcceptanceSubmission initialSubmission = submissionRepository.findBySubmissionIdAndIsDeletedFalse(submissionId)
+                .orElseThrow(() -> new AppException(ErrorCode.STEP_ACCEPTANCE_NOT_FOUND));
+
+        TicketStep initialStep = initialSubmission.getTicketStep();
+        if (initialStep == null || initialStep.isDeleted()) {
+            throw new AppException(ErrorCode.STEP_NOT_FOUND);
+        }
+        // Khóa dòng Ticket cha trước (đồng nhất thứ tự khóa với TicketWorkflowEngineImpl để tránh deadlock)
+        if (initialStep.getTicket() != null && initialStep.getTicket().getTicketId() != null && ticketRepository != null) {
+            ticketRepository.lockTicketRowById(initialStep.getTicket().getTicketId())
+                    .orElseThrow(() -> new AppException(ErrorCode.TICKET_NOT_FOUND));
+        }
+
+        // Khóa bi quan dòng submission trước khi kiểm tra trạng thái PENDING
+        StepAcceptanceSubmission submission = submissionRepository.findBySubmissionIdForUpdate(submissionId)
                 .orElseThrow(() -> new AppException(ErrorCode.STEP_ACCEPTANCE_NOT_FOUND));
 
         if (submission.getStatus() != StepAcceptanceStatus.PENDING) {
@@ -366,7 +389,7 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
                 .ticketStepId(s.getTicketStep() != null ? s.getTicketStep().getId() : null)
                 .submittedById(s.getSubmittedBy() != null ? s.getSubmittedBy().getUserId() : null)
                 .submittedByName(s.getSubmittedBy() != null ? s.getSubmittedBy().getFullName() : null)
-                .fileUrl(s.getFileUrl())
+                .downloadUrl(s.getSubmissionId() != null ? "/api/v1/ticket-steps/acceptance-submissions/" + s.getSubmissionId() + "/download" : null)
                 .fileName(s.getFileName())
                 .fileSize(s.getFileSize())
                 .note(s.getNote())

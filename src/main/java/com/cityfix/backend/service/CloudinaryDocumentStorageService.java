@@ -9,7 +9,7 @@ public interface CloudinaryDocumentStorageService {
 
     UploadedPdfDocument uploadPdf(MultipartFile file, String folder);
 
-    byte[] downloadPdf(String fileUrl);
+    byte[] downloadPdf(String publicId);
 
     void deleteRawFileQuietly(String publicId);
 

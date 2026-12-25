@@ -68,6 +68,7 @@ class CloudinaryDocumentStorageServiceImplTest {
         ArgumentCaptor<Map<String, Object>> paramsCaptor = ArgumentCaptor.forClass(Map.class);
         verify(uploader).upload(any(byte[].class), paramsCaptor.capture());
         assertThat(paramsCaptor.getValue().get("resource_type")).isEqualTo("raw");
+        assertThat(paramsCaptor.getValue().get("type")).isEqualTo("authenticated");
         assertThat(paramsCaptor.getValue().get("folder")).isEqualTo("cityfix/acceptance-steps");
     }
 
@@ -122,9 +123,17 @@ class CloudinaryDocumentStorageServiceImplTest {
     }
 
     @Test
-    @DisplayName("downloadPdf_http200_returnsPdfBytes")
-    void downloadPdf_http200_returnsPdfBytes() throws Exception {
+    @DisplayName("downloadPdf_http200_generatesSignedAuthenticatedUrlAndReturnsPdfBytes")
+    void downloadPdf_http200_generatesSignedAuthenticatedUrlAndReturnsPdfBytes() throws Exception {
         byte[] expected = "%PDF-1.7\ncontent".getBytes(StandardCharsets.US_ASCII);
+        com.cloudinary.Url mockUrl = mock(com.cloudinary.Url.class);
+        when(cloudinary.url()).thenReturn(mockUrl);
+        when(mockUrl.resourceType("raw")).thenReturn(mockUrl);
+        when(mockUrl.type("authenticated")).thenReturn(mockUrl);
+        when(mockUrl.signed(true)).thenReturn(mockUrl);
+        when(mockUrl.generate("cityfix/acceptance-reports/report.pdf"))
+                .thenReturn("https://res.cloudinary.com/demo/raw/authenticated/s--sig--/v1/cityfix/acceptance-reports/report.pdf");
+
         HttpURLConnection mockConn = mock(HttpURLConnection.class);
         when(mockConn.getResponseCode()).thenReturn(200);
         when(mockConn.getInputStream()).thenReturn(new ByteArrayInputStream(expected));
@@ -132,17 +141,29 @@ class CloudinaryDocumentStorageServiceImplTest {
         CloudinaryDocumentStorageServiceImpl spyService = new CloudinaryDocumentStorageServiceImpl(cloudinary) {
             @Override
             protected HttpURLConnection openConnection(String fileUrl) {
+                assertThat(fileUrl).contains("/authenticated/s--sig--/");
                 return mockConn;
             }
         };
 
-        byte[] downloaded = spyService.downloadPdf("https://res.cloudinary.com/demo/raw/upload/v1/report.pdf");
+        byte[] downloaded = spyService.downloadPdf("cityfix/acceptance-reports/report.pdf");
         assertThat(downloaded).isEqualTo(expected);
+        verify(mockUrl).resourceType("raw");
+        verify(mockUrl).type("authenticated");
+        verify(mockUrl).signed(true);
     }
 
     @Test
     @DisplayName("downloadPdf_non2xxStatus_throwsDownloadFailed")
     void downloadPdf_non2xxStatus_throwsDownloadFailed() throws Exception {
+        com.cloudinary.Url mockUrl = mock(com.cloudinary.Url.class);
+        when(cloudinary.url()).thenReturn(mockUrl);
+        when(mockUrl.resourceType("raw")).thenReturn(mockUrl);
+        when(mockUrl.type("authenticated")).thenReturn(mockUrl);
+        when(mockUrl.signed(true)).thenReturn(mockUrl);
+        when(mockUrl.generate("cityfix/acceptance-reports/missing.pdf"))
+                .thenReturn("https://res.cloudinary.com/demo/raw/authenticated/s--sig--/v1/missing.pdf");
+
         HttpURLConnection mockConn = mock(HttpURLConnection.class);
         when(mockConn.getResponseCode()).thenReturn(404);
 
@@ -153,23 +174,24 @@ class CloudinaryDocumentStorageServiceImplTest {
             }
         };
 
-        assertThatThrownBy(() -> spyService.downloadPdf("https://res.cloudinary.com/demo/raw/upload/v1/missing.pdf"))
+        assertThatThrownBy(() -> spyService.downloadPdf("cityfix/acceptance-reports/missing.pdf"))
                 .isInstanceOf(AppException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.ACCEPTANCE_FILE_DOWNLOAD_FAILED);
     }
 
     @Test
-    @DisplayName("deleteRawFileQuietly_callsDestroyWithRawResourceTypeAndSwallowsException")
-    void deleteRawFileQuietly_callsDestroyWithRawResourceTypeAndSwallowsException() throws Exception {
+    @DisplayName("deleteRawFileQuietly_callsDestroyWithRawAndAuthenticatedAndSwallowsException")
+    void deleteRawFileQuietly_callsDestroyWithRawAndAuthenticatedAndSwallowsException() throws Exception {
+        Map<String, Object> expectedParams = Map.of("resource_type", "raw", "type", "authenticated");
         when(cloudinary.uploader()).thenReturn(uploader);
-        when(uploader.destroy("cityfix/acceptance-reports/doc.pdf", Map.of("resource_type", "raw")))
+        when(uploader.destroy("cityfix/acceptance-reports/doc.pdf", expectedParams))
                 .thenReturn(Map.of("result", "ok"));
 
         service.deleteRawFileQuietly("cityfix/acceptance-reports/doc.pdf");
-        verify(uploader).destroy("cityfix/acceptance-reports/doc.pdf", Map.of("resource_type", "raw"));
+        verify(uploader).destroy("cityfix/acceptance-reports/doc.pdf", expectedParams);
 
-        when(uploader.destroy("cityfix/acceptance-reports/broken.pdf", Map.of("resource_type", "raw")))
+        when(uploader.destroy("cityfix/acceptance-reports/broken.pdf", expectedParams))
                 .thenThrow(new IOException("network error"));
         service.deleteRawFileQuietly("cityfix/acceptance-reports/broken.pdf");
     }

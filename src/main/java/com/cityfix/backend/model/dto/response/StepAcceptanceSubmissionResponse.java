@@ -18,7 +18,7 @@ public class StepAcceptanceSubmissionResponse {
     private UUID ticketStepId;
     private UUID submittedById;
     private String submittedByName;
-    private String fileUrl;
+    private String downloadUrl;
     private String fileName;
     private Long fileSize;
     private String note;

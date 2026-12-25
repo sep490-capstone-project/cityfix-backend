@@ -173,9 +173,11 @@ class AcceptanceReportServiceImplTest {
         assertThat(oldDisputedReport.isLocked()).isTrue();
         assertThat(oldDisputedReport.getStatus()).isEqualTo(AcceptanceReportStatus.SUPERSEDED);
 
-        // Bản mới có version = 3, và deduplicate 3 steps -> chỉ có 2 distinct staff (staffA, staffB)
+        // Bản mới có version = 3, downloadUrl nội bộ, và deduplicate 3 steps -> chỉ có 2 distinct staff (staffA, staffB)
         assertThat(response.getVersion()).isEqualTo(3);
         assertThat(response.getStatus()).isEqualTo(AcceptanceReportStatus.PENDING);
+        assertThat(response.getDownloadUrl())
+                .isEqualTo("/api/v1/tickets/acceptance-reports/" + response.getReportId() + "/download");
         assertThat(response.getTotalConfirmations()).isEqualTo(2);
         assertThat(response.getConfirmations()).extracting("staffId")
                 .containsExactlyInAnyOrder(staffA.getUserId(), staffB.getUserId());
@@ -252,6 +254,68 @@ class AcceptanceReportServiceImplTest {
                 .isInstanceOf(AppException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.ACCEPTANCE_REPORT_LOCKED);
+    }
+
+    @Test
+    @DisplayName("respondToConfirmation_onDisputedReport_throwsAcceptanceReportLocked")
+    void respondToConfirmation_onDisputedReport_throwsAcceptanceReportLocked() {
+        authenticateAs(staffB);
+        UUID reportId = UUID.randomUUID();
+        AcceptanceReport disputedReport = AcceptanceReport.builder()
+                .reportId(reportId)
+                .ticket(ticket)
+                .version(1)
+                .status(AcceptanceReportStatus.DISPUTED)
+                .isLocked(false)
+                .build();
+
+        when(acceptanceReportRepository.findByReportIdAndIsDeletedFalse(reportId)).thenReturn(Optional.of(disputedReport));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+
+        RespondAcceptanceConfirmationRequest req = RespondAcceptanceConfirmationRequest.builder()
+                .status(AcceptanceConfirmationStatus.CONFIRMED)
+                .build();
+
+        assertThatThrownBy(() -> service.respondToConfirmation(reportId, req))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.ACCEPTANCE_REPORT_LOCKED);
+    }
+
+    @Test
+    @DisplayName("respondToConfirmation_whenStaffAlreadyResponded_throwsAlreadyResponded")
+    void respondToConfirmation_whenStaffAlreadyResponded_throwsAlreadyResponded() {
+        authenticateAs(staffA);
+        UUID reportId = UUID.randomUUID();
+        AcceptanceReport report = AcceptanceReport.builder()
+                .reportId(reportId)
+                .ticket(ticket)
+                .version(1)
+                .status(AcceptanceReportStatus.PENDING)
+                .isLocked(false)
+                .build();
+        AcceptanceConfirmation alreadyConfirmed = AcceptanceConfirmation.builder()
+                .confirmationId(UUID.randomUUID())
+                .report(report)
+                .staff(staffA)
+                .status(AcceptanceConfirmationStatus.CONFIRMED)
+                .build();
+
+        when(acceptanceReportRepository.findByReportIdAndIsDeletedFalse(reportId)).thenReturn(Optional.of(report));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(ticketRepository.findById(ticket.getTicketId())).thenReturn(Optional.of(ticket));
+        when(acceptanceConfirmationRepository.findByReport_ReportIdAndStaff_UserId(reportId, staffA.getUserId()))
+                .thenReturn(Optional.of(alreadyConfirmed));
+
+        RespondAcceptanceConfirmationRequest req = RespondAcceptanceConfirmationRequest.builder()
+                .status(AcceptanceConfirmationStatus.DISPUTED)
+                .disputeReason("Đổi ý sau khi đã xác nhận")
+                .build();
+
+        assertThatThrownBy(() -> service.respondToConfirmation(reportId, req))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.ACCEPTANCE_CONFIRMATION_ALREADY_RESPONDED);
     }
 
     @Test

@@ -12,6 +12,7 @@ import com.cityfix.backend.model.enums.StepAcceptanceStatus;
 import com.cityfix.backend.model.enums.TicketStatus;
 import com.cityfix.backend.repository.StepAcceptanceSubmissionRepository;
 import com.cityfix.backend.repository.TicketHistoryRepository;
+import com.cityfix.backend.repository.TicketRepository;
 import com.cityfix.backend.repository.TicketStepRepository;
 import com.cityfix.backend.repository.TicketStepSubStepRepository;
 import com.cityfix.backend.repository.UserRepository;
@@ -46,6 +47,8 @@ class StepAcceptanceSubmissionServiceImplTest {
 
     @Mock
     private StepAcceptanceSubmissionRepository submissionRepository;
+    @Mock
+    private TicketRepository ticketRepository;
     @Mock
     private TicketStepRepository ticketStepRepository;
     @Mock
@@ -146,6 +149,21 @@ class StepAcceptanceSubmissionServiceImplTest {
     }
 
     @Test
+    @DisplayName("submitStepAcceptance_stepNotInProgress_throwsInvalidStatusTransition")
+    void submitStepAcceptance_stepNotInProgress_throwsInvalidStatusTransition() {
+        authenticateAs(staff1);
+        step.setStatus(AssignmentStatus.ASSIGNED);
+        when(ticketStepRepository.findById(step.getId())).thenReturn(Optional.of(step));
+
+        assertThatThrownBy(() -> service.submitStepAcceptance(step.getId(), pdfFile, "Chưa bắt đầu"))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_STATUS_TRANSITION);
+
+        verify(documentStorageService, never()).uploadPdf(any(), any());
+    }
+
+    @Test
     @DisplayName("submitStepAcceptance_success_uploadsToStepFolderSavesAndNotifiesManager")
     void submitStepAcceptance_success_uploadsToStepFolderSavesAndNotifiesManager() {
         authenticateAs(staff1);
@@ -153,7 +171,7 @@ class StepAcceptanceSubmissionServiceImplTest {
         when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step.getId())).thenReturn(false);
         when(documentStorageService.uploadPdf(pdfFile, CloudinaryDocumentStorageService.FOLDER_ACCEPTANCE_STEPS))
                 .thenReturn(new CloudinaryDocumentStorageService.UploadedPdfDocument(
-                        "https://res.cloudinary.com/demo/raw/upload/v1/cityfix/acceptance-steps/s1.pdf",
+                        "https://res.cloudinary.com/demo/raw/authenticated/v1/cityfix/acceptance-steps/s1.pdf",
                         "cityfix/acceptance-steps/s1.pdf",
                         "step1.pdf",
                         13L
@@ -170,13 +188,15 @@ class StepAcceptanceSubmissionServiceImplTest {
         assertThat(response.getStatus()).isEqualTo(StepAcceptanceStatus.PENDING);
         assertThat(response.getFileName()).isEqualTo("step1.pdf");
         assertThat(response.getTicketStepId()).isEqualTo(step.getId());
+        assertThat(response.getDownloadUrl())
+                .isEqualTo("/api/v1/ticket-steps/acceptance-submissions/" + response.getSubmissionId() + "/download");
         verify(notificationService).notifyStepAcceptanceSubmitted(step, staff1);
         verify(ticketHistoryRepository).save(any(TicketHistory.class));
     }
 
     @Test
-    @DisplayName("reviewSubmission_approved_marksStepCompletedAndTriggersWorkflowEngine")
-    void reviewSubmission_approved_marksStepCompletedAndTriggersWorkflowEngine() {
+    @DisplayName("reviewSubmission_approved_locksTicketAndSubmissionInOrderMarksStepCompleted")
+    void reviewSubmission_approved_locksTicketAndSubmissionInOrderMarksStepCompleted() {
         authenticateAs(manager);
         StepAcceptanceSubmission submission = StepAcceptanceSubmission.builder()
                 .submissionId(UUID.randomUUID())
@@ -187,6 +207,9 @@ class StepAcceptanceSubmissionServiceImplTest {
                 .build();
 
         when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(submissionRepository.findBySubmissionIdForUpdate(submission.getSubmissionId()))
                 .thenReturn(Optional.of(submission));
         when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step.getId())).thenReturn(false);
         when(submissionRepository.save(any(StepAcceptanceSubmission.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -202,6 +225,9 @@ class StepAcceptanceSubmissionServiceImplTest {
 
         assertThat(res.getStatus()).isEqualTo(StepAcceptanceStatus.APPROVED);
         assertThat(step.getStatus()).isEqualTo(AssignmentStatus.COMPLETED);
+        org.mockito.InOrder lockOrder = inOrder(ticketRepository, submissionRepository);
+        lockOrder.verify(ticketRepository).lockTicketRowById(ticket.getTicketId());
+        lockOrder.verify(submissionRepository).findBySubmissionIdForUpdate(submission.getSubmissionId());
         verify(managerDepartmentAccessValidator).validateStepAccess(manager, step, true);
         verify(ticketWorkflowEngine).handleStepCompletion(step.getId());
         verify(notificationService).notifyStepAcceptanceReviewed(step, manager, true, "Đạt yêu cầu");
@@ -217,6 +243,9 @@ class StepAcceptanceSubmissionServiceImplTest {
                 .status(StepAcceptanceStatus.PENDING)
                 .build();
         when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(submissionRepository.findBySubmissionIdForUpdate(submission.getSubmissionId()))
                 .thenReturn(Optional.of(submission));
 
         ReviewStepAcceptanceRequest req = ReviewStepAcceptanceRequest.builder()
@@ -240,6 +269,9 @@ class StepAcceptanceSubmissionServiceImplTest {
                 .status(StepAcceptanceStatus.APPROVED)
                 .build();
         when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(submissionRepository.findBySubmissionIdForUpdate(submission.getSubmissionId()))
                 .thenReturn(Optional.of(submission));
 
         ReviewStepAcceptanceRequest req = ReviewStepAcceptanceRequest.builder()
@@ -281,12 +313,12 @@ class StepAcceptanceSubmissionServiceImplTest {
         StepAcceptanceSubmission submission = StepAcceptanceSubmission.builder()
                 .submissionId(UUID.randomUUID())
                 .ticketStep(step)
-                .fileUrl("https://res.cloudinary.com/demo/raw/upload/v1/step1.pdf")
+                .cloudinaryPublicId("cityfix/acceptance-steps/step1.pdf")
                 .fileName("step1.pdf")
                 .build();
         when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(submission.getSubmissionId()))
                 .thenReturn(Optional.of(submission));
-        when(documentStorageService.downloadPdf(submission.getFileUrl())).thenReturn(content);
+        when(documentStorageService.downloadPdf("cityfix/acceptance-steps/step1.pdf")).thenReturn(content);
 
         PdfDownloadPayload payload = service.downloadSubmissionPdf(submission.getSubmissionId());
 

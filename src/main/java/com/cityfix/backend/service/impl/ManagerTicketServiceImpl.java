@@ -68,6 +68,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
     private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
     private final TicketStepSubStepRepository ticketStepSubStepRepository;
+    private final StepAcceptanceSubmissionRepository stepAcceptanceSubmissionRepository;
 
     private User getCurrentUser() {
         Optional<User> principalOpt = SecurityUtils.getCurrentUserPrincipal();
@@ -1274,6 +1275,11 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 || targetStep.getStatus() == AssignmentStatus.COMPLETED
                 || targetStep.getStatus() == AssignmentStatus.CANCELLED) {
             throw new AppException(ErrorCode.TICKET_STEP_STATUS_LOCKED);
+        }
+        if (stepAcceptanceSubmissionRepository != null
+                && stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusAndIsDeletedFalse(
+                        ticketStepId, com.cityfix.backend.model.enums.StepAcceptanceStatus.APPROVED)) {
+            throw new AppException(ErrorCode.TICKET_STEP_STATUS_LOCKED, "Bước xử lý đã có tài liệu nghiệm thu được phê duyệt (APPROVED)");
         }
 
         Ticket ticket = targetStep.getTicket();

@@ -40,6 +40,7 @@ public class CloudinaryDocumentStorageServiceImpl implements CloudinaryDocumentS
         try {
             Map<String, Object> uploadParams = Map.of(
                     "resource_type", "raw",
+                    "type", "authenticated",
                     "folder", folder,
                     "public_id", uniquePublicIdName
             );
@@ -62,18 +63,26 @@ public class CloudinaryDocumentStorageServiceImpl implements CloudinaryDocumentS
     }
 
     @Override
-    public byte[] downloadPdf(String fileUrl) {
-        if (fileUrl == null || fileUrl.isBlank()) {
-            throw new AppException(ErrorCode.ACCEPTANCE_FILE_DOWNLOAD_FAILED, "Đường dẫn tệp PDF không hợp lệ");
+    public byte[] downloadPdf(String publicId) {
+        if (publicId == null || publicId.isBlank()) {
+            throw new AppException(ErrorCode.ACCEPTANCE_FILE_DOWNLOAD_FAILED, "Mã tệp PDF (publicId) không hợp lệ");
         }
         try {
-            HttpURLConnection connection = openConnection(fileUrl);
+            String signedUrl = cloudinary.url()
+                    .resourceType("raw")
+                    .type("authenticated")
+                    .signed(true)
+                    .generate(publicId);
+            if (signedUrl == null || signedUrl.isBlank()) {
+                throw new AppException(ErrorCode.ACCEPTANCE_FILE_DOWNLOAD_FAILED);
+            }
+            HttpURLConnection connection = openConnection(signedUrl);
             connection.setRequestMethod("GET");
             connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
             connection.setReadTimeout(READ_TIMEOUT_MS);
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300) {
-                log.error("Cloudinary trả về mã HTTP {} khi tải PDF từ {}", status, fileUrl);
+                log.error("Cloudinary trả về mã HTTP {} khi tải PDF authenticated (publicId={})", status, publicId);
                 throw new AppException(ErrorCode.ACCEPTANCE_FILE_DOWNLOAD_FAILED);
             }
             try (InputStream is = connection.getInputStream()) {
@@ -82,7 +91,7 @@ public class CloudinaryDocumentStorageServiceImpl implements CloudinaryDocumentS
         } catch (AppException e) {
             throw e;
         } catch (Exception e) {
-            log.error("Lỗi khi tải tệp PDF nghiệm thu từ {}: {}", fileUrl, e.getMessage(), e);
+            log.error("Lỗi khi tải tệp PDF nghiệm thu (publicId={}): {}", publicId, e.getMessage(), e);
             throw new AppException(ErrorCode.ACCEPTANCE_FILE_DOWNLOAD_FAILED);
         }
     }
@@ -93,8 +102,11 @@ public class CloudinaryDocumentStorageServiceImpl implements CloudinaryDocumentS
             return;
         }
         try {
-            cloudinary.uploader().destroy(publicId, Map.of("resource_type", "raw"));
-            log.info("Đã xóa tệp PDF trên Cloudinary: {}", publicId);
+            cloudinary.uploader().destroy(publicId, Map.of(
+                    "resource_type", "raw",
+                    "type", "authenticated"
+            ));
+            log.info("Đã xóa tệp PDF authenticated trên Cloudinary: {}", publicId);
         } catch (Exception e) {
             log.warn("Không thể xóa tệp PDF trên Cloudinary ({}): {}", publicId, e.getMessage());
         }
