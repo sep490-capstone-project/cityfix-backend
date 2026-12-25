@@ -1468,10 +1468,11 @@ class ManagerTicketServiceImplTest {
     @DisplayName("updateTicketStepDependencies_success")
     void updateTicketStepDependencies_success() {
         mockCurrentUser(managerUser);
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
 
-        TicketStep ts1 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).dependsOn(new HashSet<>()).build();
-        TicketStep ts2 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).dependsOn(new HashSet<>(Set.of(ts1))).build();
-        TicketStep ts3 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).dependsOn(new HashSet<>(Set.of(ts2))).build();
+        TicketStep ts1 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).status(AssignmentStatus.IN_PROGRESS).dependsOn(new HashSet<>()).build();
+        TicketStep ts2 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>(Set.of(ts1))).build();
+        TicketStep ts3 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(managerUser).status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>(Set.of(ts2))).build();
 
         when(ticketStepRepository.findById(ts3.getId())).thenReturn(Optional.of(ts3));
         when(ticketStepRepository.findByTicketTicketId(ticketId)).thenReturn(List.of(ts1, ts2, ts3));
@@ -1492,8 +1493,9 @@ class ManagerTicketServiceImplTest {
     @DisplayName("updateTicketStepDependencies_selfDependency_throwsInvalidStepDependency")
     void updateTicketStepDependencies_selfDependency_throwsInvalidStepDependency() {
         mockCurrentUser(managerUser);
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
 
-        TicketStep ts1 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).dependsOn(new HashSet<>()).build();
+        TicketStep ts1 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(managerUser).status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>()).build();
 
         when(ticketStepRepository.findById(ts1.getId())).thenReturn(Optional.of(ts1));
 
@@ -1509,9 +1511,10 @@ class ManagerTicketServiceImplTest {
     @DisplayName("updateTicketStepDependencies_cycleDetected_throwsStepCycleDetected")
     void updateTicketStepDependencies_cycleDetected_throwsStepCycleDetected() {
         mockCurrentUser(managerUser);
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
 
-        TicketStep ts1 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).dependsOn(new HashSet<>()).build();
-        TicketStep ts2 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).dependsOn(new HashSet<>(Set.of(ts1))).build();
+        TicketStep ts1 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(managerUser).status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>()).build();
+        TicketStep ts2 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>(Set.of(ts1))).build();
 
         when(ticketStepRepository.findById(ts1.getId())).thenReturn(Optional.of(ts1));
         when(ticketStepRepository.findByTicketTicketId(ticketId)).thenReturn(List.of(ts1, ts2));
@@ -1529,8 +1532,9 @@ class ManagerTicketServiceImplTest {
     @DisplayName("updateTicketStepDependencies_crossTicket_throwsInvalidStepDependency")
     void updateTicketStepDependencies_crossTicket_throwsInvalidStepDependency() {
         mockCurrentUser(managerUser);
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
 
-        TicketStep ts1 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).dependsOn(new HashSet<>()).build();
+        TicketStep ts1 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(managerUser).status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>()).build();
         UUID outsideStepId = UUID.randomUUID();
 
         when(ticketStepRepository.findById(ts1.getId())).thenReturn(Optional.of(ts1));
@@ -1542,6 +1546,21 @@ class ManagerTicketServiceImplTest {
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_STEP_DEPENDENCY);
+    }
+
+    @Test
+    @DisplayName("updateTicketStepDependencies_adminFlowStep_throwsImmutableAdminFlow")
+    void updateTicketStepDependencies_adminFlowStep_throwsImmutableAdminFlow() {
+        mockCurrentUser(managerUser);
+        TicketStep adminStep = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(null).status(AssignmentStatus.ASSIGNED).build();
+        when(ticketStepRepository.findById(adminStep.getId())).thenReturn(Optional.of(adminStep));
+
+        UpdateTicketStepDependenciesRequest request = new UpdateTicketStepDependenciesRequest(List.of());
+
+        assertThatThrownBy(() -> managerTicketService.updateTicketStepDependencies(adminStep.getId(), request))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.TICKET_STEP_IMMUTABLE_ADMIN_FLOW);
     }
 
     @Test
@@ -2016,10 +2035,11 @@ class ManagerTicketServiceImplTest {
     @DisplayName("updateTicketStepDependencies_parallelFanInDependencies_updatesSuccessfully")
     void updateTicketStepDependencies_parallelFanInDependencies_updatesSuccessfully() {
         mockCurrentUser(managerUser);
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
 
-        TicketStep ts1 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).dependsOn(new HashSet<>()).build();
-        TicketStep ts2 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).dependsOn(new HashSet<>()).build();
-        TicketStep ts3 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).dependsOn(new HashSet<>()).build();
+        TicketStep ts1 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).status(AssignmentStatus.IN_PROGRESS).dependsOn(new HashSet<>()).build();
+        TicketStep ts2 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>()).build();
+        TicketStep ts3 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(managerUser).status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>()).build();
 
         when(ticketStepRepository.findById(ts3.getId())).thenReturn(Optional.of(ts3));
         when(ticketStepRepository.findByTicketTicketId(ticketId)).thenReturn(List.of(ts1, ts2, ts3));
@@ -2309,7 +2329,7 @@ class ManagerTicketServiceImplTest {
     void updateTicketStepDependencies_whenTicketOutsideManagerDepartment_throwsForbidden() {
         mockCurrentUser(managerUser);
         UUID stepId = UUID.randomUUID();
-        TicketStep step = TicketStep.builder().id(stepId).ticket(ticket).isDeleted(false).build();
+        TicketStep step = TicketStep.builder().id(stepId).ticket(ticket).createdByManager(managerUser).status(AssignmentStatus.ASSIGNED).isDeleted(false).build();
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
         doThrow(new AppException(ErrorCode.FORBIDDEN))
                 .when(managerDepartmentAccessValidator).validateStepAccess(managerUser, step, false);

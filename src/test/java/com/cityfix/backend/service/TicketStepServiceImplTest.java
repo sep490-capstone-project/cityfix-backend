@@ -409,6 +409,15 @@ class TicketStepServiceImplTest {
     @DisplayName("deleteTicketStep_whenCurrentUserIsManager_success")
     void deleteTicketStep_whenCurrentUserIsManager_success() {
         mockCurrentUser(managerUser);
+        step.setCreatedByManager(managerUser);
+        step.setStatus(AssignmentStatus.ASSIGNED);
+        if (step.getTicket() != null) {
+            step.getTicket().setStatus(com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS);
+            UUID tid = step.getTicket().getTicketId();
+            when(ticketRepository.lockTicketRowById(tid)).thenReturn(Optional.of(tid));
+            when(ticketRepository.findById(tid)).thenReturn(Optional.of(step.getTicket()));
+            when(ticketStepRepository.findByTicketTicketId(tid)).thenReturn(List.of(step));
+        }
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
 
         ticketStepService.deleteTicketStep(stepId);
@@ -421,6 +430,8 @@ class TicketStepServiceImplTest {
     @DisplayName("deleteTicketStep_whenTicketOutsideManagerDepartment_throwsForbidden")
     void deleteTicketStep_whenTicketOutsideManagerDepartment_throwsForbidden() {
         mockCurrentUser(managerUser);
+        step.setCreatedByManager(managerUser);
+        step.setStatus(AssignmentStatus.ASSIGNED);
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
         doThrow(new AppException(ErrorCode.FORBIDDEN))
                 .when(managerDepartmentAccessValidator).validateStepAccess(managerUser, step, false);

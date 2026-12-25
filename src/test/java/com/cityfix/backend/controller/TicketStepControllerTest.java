@@ -180,4 +180,41 @@ class TicketStepControllerTest {
         assertThat(preAuthorize).isNotNull();
         assertThat(preAuthorize.value()).isEqualTo("hasRole('STAFF')");
     }
+
+    @Test
+    @DisplayName("updateAdditionalTicketStep_validRequest_returnsUpdatedStepAndRestrictedToManager")
+    void updateAdditionalTicketStep_validRequest_returnsUpdatedStepAndRestrictedToManager() throws NoSuchMethodException {
+        UUID ticketStepId = UUID.randomUUID();
+        com.cityfix.backend.model.dto.request.UpdateTicketStepRequest request =
+                com.cityfix.backend.model.dto.request.UpdateTicketStepRequest.builder().notes("Ghi chú mới").build();
+        TicketStepResponse mockResponse = TicketStepResponse.builder()
+                .id(ticketStepId)
+                .isAdditionalStep(true)
+                .notes("Ghi chú mới")
+                .build();
+        when(ticketStepService.updateAdditionalTicketStep(eq(ticketStepId), eq(request))).thenReturn(mockResponse);
+
+        ResponseEntity<BaseResponse<TicketStepResponse>> response =
+                ticketStepController.updateAdditionalTicketStep(ticketStepId, request);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(response.getBody()).isNotNull();
+        assertThat(response.getBody().getData().isAdditionalStep()).isTrue();
+
+        java.lang.reflect.Method updateMethod = TicketStepController.class.getMethod(
+                "updateAdditionalTicketStep", UUID.class, com.cityfix.backend.model.dto.request.UpdateTicketStepRequest.class
+        );
+        org.springframework.security.access.prepost.PreAuthorize updatePreAuth =
+                updateMethod.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class);
+        assertThat(updatePreAuth).isNotNull();
+        assertThat(updatePreAuth.value()).isEqualTo("hasRole('MANAGER')");
+
+        java.lang.reflect.Method createMethod = TicketController.class.getMethod(
+                "createAdditionalTicketStep", UUID.class, com.cityfix.backend.model.dto.request.CreateTicketStepRequest.class
+        );
+        org.springframework.security.access.prepost.PreAuthorize createPreAuth =
+                createMethod.getAnnotation(org.springframework.security.access.prepost.PreAuthorize.class);
+        assertThat(createPreAuth).isNotNull();
+        assertThat(createPreAuth.value()).isEqualTo("hasRole('MANAGER')");
+    }
 }

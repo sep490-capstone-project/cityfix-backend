@@ -1263,12 +1263,37 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             throw new AppException(ErrorCode.STEP_NOT_FOUND);
         }
 
+        if (targetStep.getCreatedByManager() == null) {
+            throw new AppException(ErrorCode.TICKET_STEP_IMMUTABLE_ADMIN_FLOW);
+        }
+        if (currentUser.getUserId() == null
+                || !Objects.equals(targetStep.getCreatedByManager().getUserId(), currentUser.getUserId())) {
+            throw new AppException(ErrorCode.TICKET_STEP_NOT_OWNER);
+        }
+        if (targetStep.getStatus() == AssignmentStatus.RESOLVED
+                || targetStep.getStatus() == AssignmentStatus.COMPLETED
+                || targetStep.getStatus() == AssignmentStatus.CANCELLED) {
+            throw new AppException(ErrorCode.TICKET_STEP_STATUS_LOCKED);
+        }
+
         Ticket ticket = targetStep.getTicket();
         if (ticket == null) {
             throw new AppException(ErrorCode.TICKET_NOT_FOUND);
         }
 
         managerDepartmentAccessValidator.validateStepAccess(currentUser, targetStep, false);
+
+        if (ticket.getStatus() == TicketStatus.INITIATED
+                || ticket.getStatus() == TicketStatus.COMPLETED
+                || ticket.getStatus() == TicketStatus.REJECTED
+                || ticket.getStatus() == TicketStatus.CANCELLED) {
+            throw new AppException(
+                    ErrorCode.INVALID_STATUS_TRANSITION,
+                    "Không thể cập nhật phụ thuộc bước xử lý khi sự cố đang ở trạng thái " + ticket.getStatus()
+            );
+        }
+
+        ticketRepository.lockTicketRowById(ticket.getTicketId());
 
         List<TicketStep> allSteps = ticketStepRepository.findByTicketTicketId(ticket.getTicketId())
                 .stream()
@@ -1287,10 +1312,19 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             throw new AppException(ErrorCode.INVALID_STEP_DEPENDENCY);
         }
 
-        // 2. Kiểm tra các bước phụ thuộc phải cùng thuộc một vé
+        // 2. Kiểm tra các bước phụ thuộc phải cùng thuộc một vé và chưa RESOLVED / COMPLETED / CANCELLED
         for (UUID depId : requestedDepIds) {
-            if (!stepByIdMap.containsKey(depId)) {
+            TicketStep prereq = stepByIdMap.get(depId);
+            if (prereq == null) {
                 throw new AppException(ErrorCode.INVALID_STEP_DEPENDENCY);
+            }
+            if (prereq.getStatus() == AssignmentStatus.RESOLVED
+                    || prereq.getStatus() == AssignmentStatus.COMPLETED
+                    || prereq.getStatus() == AssignmentStatus.CANCELLED) {
+                throw new AppException(
+                        ErrorCode.TICKET_STEP_INVALID_TARGET_STATUS,
+                        "Không thể đặt phụ thuộc vào bước tiền đề đã đạt trạng thái RESOLVED, COMPLETED hoặc CANCELLED"
+                );
             }
         }
 

@@ -62,4 +62,6 @@ public interface TicketStepSubStepRepository extends JpaRepository<TicketStepSub
     List<UUID> findTicketStepIdsWithExistingSubSteps(@Param("ticketStepIds") Collection<UUID> ticketStepIds);
 
     List<TicketStepSubStep> findByTicketStep_IdInAndIsCompletedTrue(Collection<UUID> ticketStepIds);
+
+    void deleteByTicketStep_Id(UUID ticketStepId);
 }

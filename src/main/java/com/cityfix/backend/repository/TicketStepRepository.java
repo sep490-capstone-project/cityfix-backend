@@ -19,27 +19,27 @@ import java.util.UUID;
 public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
 
     @Override
-    @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile"})
+    @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile", "createdByManager", "createdByManager.userProfile"})
     java.util.Optional<TicketStep> findById(UUID id);
 
     @EntityGraph(attributePaths = {"ticket", "ticket.ticketLocation", "ticket.ticketAssessment", "step"})
     List<TicketStep> findAllByIdIn(Collection<UUID> ids);
 
-    @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile"})
+    @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile", "createdByManager", "createdByManager.userProfile"})
     List<TicketStep> findByTicketTicketId(UUID ticketId);
 
     @EntityGraph(attributePaths = {"ticket", "step", "assignee", "assignee.userProfile", "assignee.userDepartments", "assignee.userDepartments.department"})
     List<TicketStep> findByTicketTicketIdIn(java.util.Collection<UUID> ticketIds);
 
-    @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile"})
+    @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile", "createdByManager", "createdByManager.userProfile"})
     List<TicketStep> findByTicket_TicketId(UUID ticketId);
 
     java.util.Optional<TicketStep> findByTicketTicketIdAndStepStepId(UUID ticketId, UUID stepId);
 
-    @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile"})
+    @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile", "createdByManager", "createdByManager.userProfile"})
     List<TicketStep> findByTicket_TicketIdOrderByCreatedAtAscIdAsc(UUID ticketId);
 
-    @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile"})
+    @EntityGraph(attributePaths = {"dependsOn", "step", "assignee", "assignee.userProfile", "createdByManager", "createdByManager.userProfile"})
     List<TicketStep> findByTicketTicketIdOrderByCreatedAtAscIdAsc(UUID ticketId);
 
     List<TicketStep> findByTicketTicketIdAndStatusInOrderByCreatedAtAscIdAsc(UUID ticketId, List<AssignmentStatus> statuses);

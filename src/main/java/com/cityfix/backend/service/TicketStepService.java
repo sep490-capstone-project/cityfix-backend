@@ -1,5 +1,7 @@
 package com.cityfix.backend.service;
 
+import com.cityfix.backend.model.dto.request.CreateTicketStepRequest;
+import com.cityfix.backend.model.dto.request.UpdateTicketStepRequest;
 import com.cityfix.backend.model.dto.request.UpdateTicketStepSubStepRequest;
 import com.cityfix.backend.model.dto.response.TicketStepResponse;
 import com.cityfix.backend.model.dto.response.TicketStepSubStepResponse;
@@ -9,6 +11,10 @@ import java.util.List;
 import java.util.UUID;
 
 public interface TicketStepService {
+    TicketStepResponse createAdditionalTicketStep(UUID ticketId, CreateTicketStepRequest request);
+
+    TicketStepResponse updateAdditionalTicketStep(UUID ticketStepId, UpdateTicketStepRequest request);
+
     TicketStepResponse updateTicketStepStatus(UUID stepId, AssignmentStatus status);
 
     List<TicketStepResponse> getTicketStepsByTicketId(UUID ticketId);

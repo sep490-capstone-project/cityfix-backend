@@ -28,6 +28,9 @@ public interface TicketStepMapper {
     @Mapping(target = "stepName", source = "step.stepName")
     @Mapping(target = "assigneeId", source = "assignee.userId")
     @Mapping(target = "assigneeName", source = "assignee.fullName")
+    @Mapping(target = "createdByManagerId", ignore = true)
+    @Mapping(target = "createdByManagerName", ignore = true)
+    @Mapping(target = "isAdditionalStep", ignore = true)
     @Mapping(target = "stepNumber", source = "stepNumber")
     @Mapping(target = "dependsOnStepIds", source = "dependsOn")
     @Mapping(target = "subSteps", source = "subSteps")
@@ -92,6 +95,29 @@ public interface TicketStepMapper {
     }
 
     @AfterMapping
+    default void populateCreatorMetadata(TicketStep source, @MappingTarget TicketStepResponse response) {
+        if (source == null || response == null) {
+            return;
+        }
+        User creator = source.getCreatedByManager();
+        if (creator != null) {
+            response.setAdditionalStep(true);
+            try {
+                response.setCreatedByManagerId(creator.getUserId());
+                if (Hibernate.isInitialized(creator)) {
+                    response.setCreatedByManagerName(creator.getFullName());
+                }
+            } catch (Exception ignored) {
+                response.setCreatedByManagerName(null);
+            }
+        } else {
+            response.setAdditionalStep(false);
+            response.setCreatedByManagerId(null);
+            response.setCreatedByManagerName(null);
+        }
+    }
+
+    @AfterMapping
     default void populateSubStepCounts(@MappingTarget TicketStepResponse response) {
         if (response == null) {
             return;
@@ -124,6 +150,7 @@ public interface TicketStepMapper {
     @Mapping(target = "ticket", source = "ticket")
     @Mapping(target = "step", source = "step")
     @Mapping(target = "assignee", source = "assignee")
+    @Mapping(target = "createdByManager", ignore = true)
     @Mapping(target = "status", source = "status")
     @Mapping(target = "stepNumber", ignore = true)
     @Mapping(target = "dependsOn", ignore = true)
@@ -147,6 +174,7 @@ public interface TicketStepMapper {
     @Mapping(target = "ticket", source = "ticket")
     @Mapping(target = "step", source = "step")
     @Mapping(target = "assignee", source = "assignee")
+    @Mapping(target = "createdByManager", ignore = true)
     @Mapping(target = "status", source = "status")
     @Mapping(target = "stepNumber", ignore = true)
     @Mapping(target = "dependsOn", ignore = true)
