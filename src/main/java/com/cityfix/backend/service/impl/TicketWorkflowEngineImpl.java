@@ -75,6 +75,7 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
     private final WorkflowStepRepository workflowStepRepository;
     private final SubStepRepository subStepRepository;
     private final TicketStepSubStepRepository ticketStepSubStepRepository;
+    private final com.cityfix.backend.repository.StepAcceptanceSubmissionRepository stepAcceptanceSubmissionRepository;
     private final RoutingRuleRepository routingRuleRepository;
     private final LocationService locationService;
     private final JurisdictionResolutionService jurisdictionResolutionService;
@@ -372,6 +373,34 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
                     }
                 }
                 ticketStepSubStepRepository.saveAll(completedSubSteps);
+            }
+        }
+
+        // Tự động chuyển các PDF nghiệm thu đang PENDING của các bước phụ thuộc phía sau bị cascade reset sang REJECTED
+        if (stepAcceptanceSubmissionRepository != null && !stepsToRevert.isEmpty()) {
+            Set<UUID> revertedStepIds = stepsToRevert.stream()
+                    .map(TicketStep::getId)
+                    .filter(Objects::nonNull)
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+            if (!revertedStepIds.isEmpty()) {
+                List<StepAcceptanceSubmission> stalePendingSubmissions =
+                        stepAcceptanceSubmissionRepository.findByTicketStep_IdInAndStatusAndIsDeletedFalse(
+                                revertedStepIds, com.cityfix.backend.model.enums.StepAcceptanceStatus.PENDING
+                        );
+                if (stalePendingSubmissions != null && !stalePendingSubmissions.isEmpty()) {
+                    LocalDateTime rejectTime = LocalDateTime.now();
+                    String reopenedName = (reopenedStep.getStep() != null && reopenedStep.getStep().getStepName() != null)
+                            ? reopenedStep.getStep().getStepName()
+                            : String.valueOf(reopenedStep.getId());
+                    String autoRejectNote = "Tự động từ chối do bước tiên quyết '" + reopenedName + "' bị yêu cầu làm lại.";
+                    for (StepAcceptanceSubmission stale : stalePendingSubmissions) {
+                        stale.setStatus(com.cityfix.backend.model.enums.StepAcceptanceStatus.REJECTED);
+                        stale.setReviewedBy(actor);
+                        stale.setReviewedAt(rejectTime);
+                        stale.setReviewNote(autoRejectNote);
+                    }
+                    stepAcceptanceSubmissionRepository.saveAll(stalePendingSubmissions);
+                }
             }
         }
 

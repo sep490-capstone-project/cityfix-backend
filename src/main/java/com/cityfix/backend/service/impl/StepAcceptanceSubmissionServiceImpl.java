@@ -66,28 +66,11 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
     @Transactional
     public StepAcceptanceSubmissionResponse submitStepAcceptance(UUID stepId, MultipartFile file, String note) {
         User currentUser = getCurrentUser();
-        TicketStep step = ticketStepRepository.findById(stepId)
+        TicketStep initialStep = ticketStepRepository.findById(stepId)
                 .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
 
-        if (step.isDeleted() || step.getStatus() == AssignmentStatus.CANCELLED) {
-            throw new AppException(ErrorCode.STEP_NOT_FOUND);
-        }
-
-        if (step.getStatus() != AssignmentStatus.IN_PROGRESS) {
-            throw new AppException(
-                    ErrorCode.INVALID_STATUS_TRANSITION,
-                    "Bước xử lý phải ở trạng thái IN_PROGRESS trước khi nộp tài liệu nghiệm thu"
-            );
-        }
-
-        if (step.getAssignee() == null || !Objects.equals(step.getAssignee().getUserId(), currentUser.getUserId())) {
-            throw new AppException(ErrorCode.FORBIDDEN, "Chỉ nhân viên được phân công bước xử lý này mới được nộp tài liệu nghiệm thu");
-        }
-
-        if (ticketStepSubStepRepository != null
-                && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(stepId)) {
-            throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
-        }
+        // Pre-validate (fail-fast) trước khi upload I/O mạng lên Cloudinary
+        validateStepReadyForSubmission(initialStep, currentUser);
 
         String normalizedNote = normalizeNote(note);
 
@@ -96,6 +79,20 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
         registerRollbackCloudinaryCleanup(uploaded.publicId());
 
         try {
+            // Khóa bi quan dòng Ticket cha sau khi upload Cloudinary để chống TOCTOU
+            if (initialStep.getTicket() != null && initialStep.getTicket().getTicketId() != null && ticketRepository != null) {
+                ticketRepository.lockTicketRowById(initialStep.getTicket().getTicketId())
+                        .orElseThrow(() -> new AppException(ErrorCode.TICKET_NOT_FOUND));
+            }
+
+            // Reload & revalidate lại TicketStep mới nhất từ DB dưới khóa
+            TicketStep step = ticketStepRepository.findById(stepId)
+                    .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
+            if (entityManager != null && entityManager.contains(step)) {
+                entityManager.refresh(step);
+            }
+            validateStepReadyForSubmission(step, currentUser);
+
             StepAcceptanceSubmission submission = StepAcceptanceSubmission.builder()
                     .ticketStep(step)
                     .submittedBy(currentUser)
@@ -133,6 +130,28 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
                 documentStorageService.deleteRawFileQuietly(uploaded.publicId());
             }
             throw ex;
+        }
+    }
+
+    private void validateStepReadyForSubmission(TicketStep step, User currentUser) {
+        if (step.isDeleted() || step.getStatus() == AssignmentStatus.CANCELLED) {
+            throw new AppException(ErrorCode.STEP_NOT_FOUND);
+        }
+
+        if (step.getStatus() != AssignmentStatus.IN_PROGRESS) {
+            throw new AppException(
+                    ErrorCode.INVALID_STATUS_TRANSITION,
+                    "Bước xử lý phải ở trạng thái IN_PROGRESS trước khi nộp tài liệu nghiệm thu"
+            );
+        }
+
+        if (step.getAssignee() == null || !Objects.equals(step.getAssignee().getUserId(), currentUser.getUserId())) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Chỉ nhân viên được phân công bước xử lý này mới được nộp tài liệu nghiệm thu");
+        }
+
+        if (ticketStepSubStepRepository != null
+                && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step.getId())) {
+            throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
         }
     }
 
@@ -211,17 +230,15 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
         }
 
         boolean approved = request.getStatus() == StepAcceptanceStatus.APPROVED;
-        if (approved) {
-            if (ticketStepSubStepRepository != null
-                    && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step.getId())) {
-                throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
-            }
-            if (step.getStatus() != AssignmentStatus.IN_PROGRESS) {
-                throw new AppException(
-                        ErrorCode.INVALID_STATUS_TRANSITION,
-                        "Chỉ có thể phê duyệt tài liệu khi bước đang ở trạng thái IN_PROGRESS"
-                );
-            }
+        if (step.getStatus() != AssignmentStatus.IN_PROGRESS && step.getStatus() != AssignmentStatus.RESOLVED) {
+            throw new AppException(
+                    ErrorCode.INVALID_STATUS_TRANSITION,
+                    "Chỉ có thể duyệt hoặc từ chối tài liệu khi bước đang ở trạng thái IN_PROGRESS hoặc RESOLVED"
+            );
+        }
+        if (approved && ticketStepSubStepRepository != null
+                && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step.getId())) {
+            throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
         }
 
         LocalDateTime now = LocalDateTime.now();
@@ -244,6 +261,15 @@ public class StepAcceptanceSubmissionServiceImpl implements StepAcceptanceSubmis
             ticketStepRepository.save(step);
             if (ticketWorkflowEngine != null) {
                 ticketWorkflowEngine.handleStepCompletion(step.getId());
+            }
+        } else {
+            // Nhánh REJECTED: kéo bước về IN_PROGRESS, xóa completedAt và gọi handleStepReopen để reset checklist + cascade bước sau
+            step.setStatus(AssignmentStatus.IN_PROGRESS);
+            step.setCompletedAt(null);
+            step.setUpdatedAt(now);
+            ticketStepRepository.save(step);
+            if (ticketWorkflowEngine != null) {
+                ticketWorkflowEngine.handleStepReopen(step.getId(), currentUser, reviewNote);
             }
         }
 

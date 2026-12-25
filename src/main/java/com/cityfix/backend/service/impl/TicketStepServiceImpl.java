@@ -671,8 +671,10 @@ public class TicketStepServiceImpl implements TicketStepService {
                     && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(stepId)) {
                 throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
             }
-            if (!resolutionEvidenceRepository.existsByTicketStep_Id(stepId)) {
-                throw new AppException(ErrorCode.EVIDENCE_REQUIRED);
+            if (stepAcceptanceSubmissionRepository != null
+                    && !stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
+                            stepId, java.util.List.of(StepAcceptanceStatus.PENDING, StepAcceptanceStatus.APPROVED))) {
+                throw new AppException(ErrorCode.STEP_ACCEPTANCE_PDF_REQUIRED);
             }
         }
 

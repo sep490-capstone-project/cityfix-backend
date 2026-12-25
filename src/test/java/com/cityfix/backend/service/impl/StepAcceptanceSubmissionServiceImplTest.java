@@ -164,10 +164,11 @@ class StepAcceptanceSubmissionServiceImplTest {
     }
 
     @Test
-    @DisplayName("submitStepAcceptance_success_uploadsToStepFolderSavesAndNotifiesManager")
+    @DisplayName("submitStepAcceptance_success_uploadsThenLocksTicketRevalidatesSavesAndNotifiesManager")
     void submitStepAcceptance_success_uploadsToStepFolderSavesAndNotifiesManager() {
         authenticateAs(staff1);
         when(ticketStepRepository.findById(step.getId())).thenReturn(Optional.of(step));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
         when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step.getId())).thenReturn(false);
         when(documentStorageService.uploadPdf(pdfFile, CloudinaryDocumentStorageService.FOLDER_ACCEPTANCE_STEPS))
                 .thenReturn(new CloudinaryDocumentStorageService.UploadedPdfDocument(
@@ -190,6 +191,10 @@ class StepAcceptanceSubmissionServiceImplTest {
         assertThat(response.getTicketStepId()).isEqualTo(step.getId());
         assertThat(response.getDownloadUrl())
                 .isEqualTo("/api/v1/ticket-steps/acceptance-submissions/" + response.getSubmissionId() + "/download");
+        org.mockito.InOrder order = inOrder(documentStorageService, ticketRepository, ticketStepRepository);
+        order.verify(documentStorageService).uploadPdf(pdfFile, CloudinaryDocumentStorageService.FOLDER_ACCEPTANCE_STEPS);
+        order.verify(ticketRepository).lockTicketRowById(ticket.getTicketId());
+        order.verify(ticketStepRepository).findById(step.getId());
         verify(notificationService).notifyStepAcceptanceSubmitted(step, staff1);
         verify(ticketHistoryRepository).save(any(TicketHistory.class));
     }
@@ -302,7 +307,6 @@ class StepAcceptanceSubmissionServiceImplTest {
         when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
         when(submissionRepository.findBySubmissionIdForUpdate(submission.getSubmissionId()))
                 .thenReturn(Optional.of(submission));
-        when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step.getId())).thenReturn(false);
 
         ReviewStepAcceptanceRequest req = ReviewStepAcceptanceRequest.builder()
                 .status(StepAcceptanceStatus.APPROVED)
@@ -315,6 +319,76 @@ class StepAcceptanceSubmissionServiceImplTest {
 
         verify(submissionRepository, never()).save(any());
         verify(ticketWorkflowEngine, never()).handleStepCompletion(any());
+    }
+
+    @Test
+    @DisplayName("reviewSubmission_approvedWhenStepIsResolved_marksStepCompletedAndTriggersWorkflow")
+    void reviewSubmission_approvedWhenStepIsResolved_marksStepCompletedAndTriggersWorkflow() {
+        authenticateAs(manager);
+        step.setStatus(AssignmentStatus.RESOLVED);
+        StepAcceptanceSubmission submission = StepAcceptanceSubmission.builder()
+                .submissionId(UUID.randomUUID())
+                .ticketStep(step)
+                .submittedBy(staff1)
+                .status(StepAcceptanceStatus.PENDING)
+                .fileName("step1.pdf")
+                .build();
+        when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(submissionRepository.findBySubmissionIdForUpdate(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
+        when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step.getId())).thenReturn(false);
+        when(submissionRepository.save(any(StepAcceptanceSubmission.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any())).thenReturn(new TicketHistory());
+
+        ReviewStepAcceptanceRequest req = ReviewStepAcceptanceRequest.builder()
+                .status(StepAcceptanceStatus.APPROVED)
+                .reviewNote("Duyệt sau khi bước đã RESOLVED")
+                .build();
+
+        StepAcceptanceSubmissionResponse res = service.reviewSubmission(submission.getSubmissionId(), req);
+
+        assertThat(res.getStatus()).isEqualTo(StepAcceptanceStatus.APPROVED);
+        assertThat(step.getStatus()).isEqualTo(AssignmentStatus.COMPLETED);
+        verify(ticketWorkflowEngine).handleStepCompletion(step.getId());
+    }
+
+    @Test
+    @DisplayName("reviewSubmission_rejectedWhenStepResolved_revertsStepToInProgressAndCallsHandleStepReopen")
+    void reviewSubmission_rejectedWhenStepResolved_revertsStepToInProgressAndCallsHandleStepReopen() {
+        authenticateAs(manager);
+        step.setStatus(AssignmentStatus.RESOLVED);
+        step.setCompletedAt(java.time.LocalDateTime.now().minusMinutes(10));
+        StepAcceptanceSubmission submission = StepAcceptanceSubmission.builder()
+                .submissionId(UUID.randomUUID())
+                .ticketStep(step)
+                .submittedBy(staff1)
+                .status(StepAcceptanceStatus.PENDING)
+                .fileName("step1.pdf")
+                .build();
+        when(submissionRepository.findBySubmissionIdAndIsDeletedFalse(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
+        when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
+        when(submissionRepository.findBySubmissionIdForUpdate(submission.getSubmissionId()))
+                .thenReturn(Optional.of(submission));
+        when(submissionRepository.save(any(StepAcceptanceSubmission.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any())).thenReturn(new TicketHistory());
+
+        ReviewStepAcceptanceRequest req = ReviewStepAcceptanceRequest.builder()
+                .status(StepAcceptanceStatus.REJECTED)
+                .reviewNote("Thiếu chữ ký xác nhận hiện trường")
+                .build();
+
+        StepAcceptanceSubmissionResponse res = service.reviewSubmission(submission.getSubmissionId(), req);
+
+        assertThat(res.getStatus()).isEqualTo(StepAcceptanceStatus.REJECTED);
+        assertThat(step.getStatus()).isEqualTo(AssignmentStatus.IN_PROGRESS);
+        assertThat(step.getCompletedAt()).isNull();
+        verify(ticketWorkflowEngine).handleStepReopen(step.getId(), manager, "Thiếu chữ ký xác nhận hiện trường");
+        verify(notificationService).notifyStepAcceptanceReviewed(step, manager, false, "Thiếu chữ ký xác nhận hiện trường");
     }
 
     @Test

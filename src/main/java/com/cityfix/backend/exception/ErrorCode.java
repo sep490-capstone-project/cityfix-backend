@@ -418,6 +418,11 @@ public enum ErrorCode {
             "Chỉ được phép duyệt hoặc từ chối tài liệu nghiệm thu đang ở trạng thái PENDING"
     ),
 
+    STEP_ACCEPTANCE_PDF_REQUIRED(
+            HttpStatus.BAD_REQUEST,
+            "Cần nộp ít nhất 1 tài liệu nghiệm thu PDF hợp lệ (PENDING hoặc APPROVED) trước khi đánh dấu hoàn thành bước"
+    ),
+
     STEP_ACCEPTANCE_DELETE_FORBIDDEN(
             HttpStatus.CONFLICT,
             "Không thể xóa tài liệu nghiệm thu bước đã được phê duyệt (APPROVED)"

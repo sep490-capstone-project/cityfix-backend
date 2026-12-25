@@ -30,5 +30,15 @@ public interface StepAcceptanceSubmissionRepository extends JpaRepository<StepAc
             UUID ticketStepId,
             com.cityfix.backend.model.enums.StepAcceptanceStatus status
     );
+
+    boolean existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
+            UUID ticketStepId,
+            java.util.Collection<com.cityfix.backend.model.enums.StepAcceptanceStatus> statuses
+    );
+
+    List<StepAcceptanceSubmission> findByTicketStep_IdInAndStatusAndIsDeletedFalse(
+            java.util.Collection<UUID> ticketStepIds,
+            com.cityfix.backend.model.enums.StepAcceptanceStatus status
+    );
 }
 
