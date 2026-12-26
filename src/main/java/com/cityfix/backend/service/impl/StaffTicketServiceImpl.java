@@ -5,10 +5,13 @@ import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.mapper.EvidenceMapper;
 import com.cityfix.backend.mapper.TicketHistoryMapper;
 import com.cityfix.backend.mapper.TicketMapper;
+import com.cityfix.backend.mapper.TicketStepMapper;
 import com.cityfix.backend.model.dto.request.UpdateStaffTicketStatusRequest;
 import com.cityfix.backend.model.dto.response.ImageUploadResponse;
 import com.cityfix.backend.model.dto.response.ResolutionEvidenceResponse;
+import com.cityfix.backend.model.dto.response.StaffQueuedTicketResponse;
 import com.cityfix.backend.model.dto.response.TicketResponse;
+import com.cityfix.backend.model.dto.response.TicketStepResponse;
 import com.cityfix.backend.model.entity.*;
 import com.cityfix.backend.model.enums.ActionType;
 import com.cityfix.backend.model.enums.AssignmentStatus;
@@ -43,6 +46,7 @@ public class StaffTicketServiceImpl implements StaffTicketService {
     private final UserDepartmentRepository userDepartmentRepository;
 
     private final TicketMapper ticketMapper;
+    private final TicketStepMapper ticketStepMapper;
     private final TicketHistoryMapper ticketHistoryMapper;
     private final EvidenceMapper evidenceMapper;
 
@@ -52,6 +56,7 @@ public class StaffTicketServiceImpl implements StaffTicketService {
     private final com.cityfix.backend.service.TicketWorkflowEngine ticketWorkflowEngine;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
     private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
+    private final com.cityfix.backend.service.StaffTicketQueueService staffTicketQueueService;
     private final TicketStepSubStepRepository ticketStepSubStepRepository;
     private final StepAcceptanceSubmissionRepository stepAcceptanceSubmissionRepository;
 
@@ -87,7 +92,11 @@ public class StaffTicketServiceImpl implements StaffTicketService {
     }
 
     private boolean isStaff(User user) {
-        return user != null && user.getRole() != null && "STAFF".equalsIgnoreCase(user.getRole().getRoleName());
+        if (user == null || user.getRole() == null || user.getRole().getRoleName() == null) {
+            return false;
+        }
+        String roleName = user.getRole().getRoleName().trim();
+        return "STAFF".equalsIgnoreCase(roleName) || "ROLE_STAFF".equalsIgnoreCase(roleName);
     }
 
     private Set<UUID> extractUserDepartmentIds(User user) {
@@ -187,7 +196,7 @@ public class StaffTicketServiceImpl implements StaffTicketService {
                 throw new AppException(ErrorCode.FORBIDDEN);
             }
 
-            if (!admin) {
+            if (!admin && !(targetStatus == TicketStatus.IN_PROGRESS && targetStep.getStatus() == AssignmentStatus.ASSIGNED)) {
                 validateStepNotOverdue(targetStep);
             }
 
@@ -234,11 +243,25 @@ public class StaffTicketServiceImpl implements StaffTicketService {
             } else if (targetStatus == TicketStatus.IN_PROGRESS) {
                 validateStepPrerequisites(targetStep);
 
-                targetStep.setStatus(AssignmentStatus.IN_PROGRESS);
-                if (targetStep.getStartedAt() == null) {
-                    targetStep.setStartedAt(LocalDateTime.now());
+                LocalDateTime now = LocalDateTime.now();
+                boolean wasAssigned = targetStep.getStatus() == AssignmentStatus.ASSIGNED;
+                if (!admin && wasAssigned && staffTicketQueueService != null) {
+                    UUID queueOwnerId = targetStep.getAssignee() != null && targetStep.getAssignee().getUserId() != null
+                            ? targetStep.getAssignee().getUserId()
+                            : currentUser.getUserId();
+                    staffTicketQueueService.lockStaffQueue(queueOwnerId);
+                    staffTicketQueueService.validateStepAtQueueHead(queueOwnerId, targetStep);
                 }
-                targetStep.setUpdatedAt(LocalDateTime.now());
+
+                targetStep.setStatus(AssignmentStatus.IN_PROGRESS);
+                if (wasAssigned || targetStep.getStartedAt() == null) {
+                    targetStep.setStartedAt(now);
+                }
+                targetStep.setQueuedAt(null);
+                targetStep.setUpdatedAt(now);
+                if (wasAssigned && staffTicketQueueService != null) {
+                    staffTicketQueueService.recalculateDeadlinesOnStepStart(ticket, List.of(targetStep), now);
+                }
                 ticketStepRepository.save(targetStep);
 
                 if (staffAvailabilitySyncService != null && targetStep.getAssignee() != null) {
@@ -251,6 +274,8 @@ public class StaffTicketServiceImpl implements StaffTicketService {
                     if (notificationService != null) {
                         notificationService.notifySosTicketStatusChanged(ticket, prevStatus, TicketStatus.IN_PROGRESS);
                     }
+                } else if (wasAssigned && staffTicketQueueService != null) {
+                    ticket = ticketRepository.save(ticket);
                 }
                 notificationService.notifyStepStarted(targetStep, currentUser);
 
@@ -346,16 +371,41 @@ public class StaffTicketServiceImpl implements StaffTicketService {
             }
             for (TicketStep step : targetSteps) {
                 validateStepPrerequisites(step);
-                if (!admin) {
+                if (!admin && step.getStatus() != AssignmentStatus.ASSIGNED) {
                     validateStepNotOverdue(step);
                 }
             }
-            for (TicketStep step : targetSteps) {
-                step.setStatus(AssignmentStatus.IN_PROGRESS);
-                if (step.getStartedAt() == null) {
-                    step.setStartedAt(LocalDateTime.now());
+
+            List<TicketStep> newlyStartedAssignedSteps = targetSteps.stream()
+                    .filter(s -> s.getStatus() == AssignmentStatus.ASSIGNED)
+                    .toList();
+            if (!admin && !newlyStartedAssignedSteps.isEmpty() && staffTicketQueueService != null) {
+                Set<UUID> queueOwnerIds = newlyStartedAssignedSteps.stream()
+                        .map(TicketStep::getAssignee)
+                        .filter(Objects::nonNull)
+                        .map(User::getUserId)
+                        .filter(Objects::nonNull)
+                        .collect(Collectors.toCollection(LinkedHashSet::new));
+                for (UUID ownerId : queueOwnerIds) {
+                    staffTicketQueueService.lockStaffQueue(ownerId);
+                    staffTicketQueueService.validateTicketAtQueueHead(ownerId, ticketId);
                 }
-                step.setUpdatedAt(LocalDateTime.now());
+            }
+
+            LocalDateTime now = LocalDateTime.now();
+            for (TicketStep step : targetSteps) {
+                boolean wasAssigned = step.getStatus() == AssignmentStatus.ASSIGNED;
+                step.setStatus(AssignmentStatus.IN_PROGRESS);
+                if (wasAssigned || step.getStartedAt() == null) {
+                    step.setStartedAt(now);
+                }
+                step.setQueuedAt(null);
+                step.setUpdatedAt(now);
+            }
+            if (!newlyStartedAssignedSteps.isEmpty() && staffTicketQueueService != null) {
+                staffTicketQueueService.recalculateDeadlinesOnStepStart(ticket, newlyStartedAssignedSteps, now);
+            }
+            for (TicketStep step : targetSteps) {
                 ticketStepRepository.save(step);
                 if (staffAvailabilitySyncService != null && step.getAssignee() != null) {
                     staffAvailabilitySyncService.markBusy(step.getAssignee().getUserId());
@@ -417,6 +467,175 @@ public class StaffTicketServiceImpl implements StaffTicketService {
             notificationService.notifySosTicketStatusChanged(ticket, prevStatus, targetStatus);
         }
         return ticketMapper.toTicketResponse(ticket);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<StaffQueuedTicketResponse> getMyQueuedTickets() {
+        User currentUser = getCurrentUser();
+        if (!isStaff(currentUser)) {
+            throw new AppException(ErrorCode.FORBIDDEN);
+        }
+        if (staffTicketQueueService == null) {
+            return Collections.emptyList();
+        }
+        List<com.cityfix.backend.service.StaffTicketQueueService.QueuedTicketEntry> entries =
+                staffTicketQueueService.getOrderedQueueEntries(currentUser.getUserId());
+        if (entries == null || entries.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        List<StaffQueuedTicketResponse> responses = new ArrayList<>(entries.size());
+        for (com.cityfix.backend.service.StaffTicketQueueService.QueuedTicketEntry entry : entries) {
+            Ticket ticket = entry.getTicket();
+            TicketResponse ticketRes = ticketMapper != null ? ticketMapper.toTicketResponse(ticket) : null;
+            List<TicketStep> readySteps = entry.getReadySteps() != null ? entry.getReadySteps() : Collections.emptyList();
+            if (ticketRes != null && ticketStepMapper != null) {
+                List<TicketStepResponse> stepResponses = ticketStepMapper.toTicketStepResponseList(readySteps);
+                if (stepResponses != null) {
+                    for (TicketStepResponse sr : stepResponses) {
+                        if (sr != null) {
+                            sr.setQueuePosition(entry.getQueuePosition());
+                        }
+                    }
+                }
+                ticketRes.setSteps(stepResponses);
+            }
+            List<UUID> readyStepIds = readySteps.stream()
+                    .filter(Objects::nonNull)
+                    .map(TicketStep::getId)
+                    .filter(Objects::nonNull)
+                    .toList();
+
+            responses.add(StaffQueuedTicketResponse.builder()
+                    .queuePosition(entry.getQueuePosition())
+                    .canStart(entry.isCanStart())
+                    .isLifeThreatening(entry.isLifeThreatening())
+                    .queuedAt(entry.getQueuedAt())
+                    .readyStepIds(readyStepIds)
+                    .ticket(ticketRes)
+                    .build());
+        }
+        return responses;
+    }
+
+    @Override
+    @Transactional
+    public TicketResponse startQueuedTicket(UUID ticketId, UpdateStaffTicketStatusRequest request) {
+        User currentUser = getCurrentUser();
+        if (!isStaff(currentUser)) {
+            throw new AppException(ErrorCode.FORBIDDEN);
+        }
+        UUID staffId = currentUser.getUserId();
+
+        if (staffTicketQueueService != null) {
+            staffTicketQueueService.lockStaffQueue(staffId);
+        }
+
+        Ticket ticket = ticketRepository.findById(ticketId)
+                .orElseThrow(() -> new AppException(ErrorCode.TICKET_NOT_FOUND));
+
+        if (ticket.getStatus() == TicketStatus.CANCELLED
+                || ticket.getStatus() == TicketStatus.REJECTED
+                || ticket.getStatus() == TicketStatus.COMPLETED) {
+            throw new AppException(ErrorCode.INVALID_STATUS_TRANSITION);
+        }
+
+        List<TicketStep> allSteps = ticket.getSteps() != null ? ticket.getSteps() : Collections.emptyList();
+        if (allSteps.isEmpty() && ticketStepRepository != null) {
+            List<TicketStep> fetched = ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(ticketId);
+            if (fetched != null && !fetched.isEmpty()) {
+                allSteps = fetched;
+            }
+        }
+
+        List<TicketStep> myAssignedSteps = allSteps.stream()
+                .filter(s -> s != null && !s.isDeleted())
+                .filter(s -> s.getAssignee() != null && staffId != null && staffId.equals(s.getAssignee().getUserId()))
+                .filter(s -> s.getStatus() == AssignmentStatus.ASSIGNED)
+                .toList();
+
+        if (myAssignedSteps.isEmpty()) {
+            boolean hasAnyStepForMe = allSteps.stream()
+                    .anyMatch(s -> s != null && !s.isDeleted()
+                            && s.getAssignee() != null && staffId != null && staffId.equals(s.getAssignee().getUserId()));
+            if (!hasAnyStepForMe) {
+                throw new AppException(ErrorCode.FORBIDDEN, "Bạn không được phân công xử lý vé này.");
+            }
+            throw new AppException(ErrorCode.INVALID_STATUS_TRANSITION, "Vé không có bước nào đang ở trạng thái ASSIGNED để bắt đầu.");
+        }
+
+        List<TicketStep> readySteps = myAssignedSteps.stream()
+                .filter(s -> staffTicketQueueService != null
+                        ? staffTicketQueueService.arePrerequisitesMet(s)
+                        : isPrerequisitesResolved(s))
+                .toList();
+
+        if (readySteps.isEmpty()) {
+            throw new AppException(ErrorCode.STEP_PREREQUISITES_NOT_MET);
+        }
+
+        // Bắt buộc chỉ được bắt đầu vé đang ở đầu hàng chờ (vị trí #1; ưu tiên SOS trước, sau đó FIFO)
+        if (staffTicketQueueService != null) {
+            staffTicketQueueService.validateTicketAtQueueHead(staffId, ticketId);
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        for (TicketStep step : readySteps) {
+            step.setStatus(AssignmentStatus.IN_PROGRESS);
+            step.setStartedAt(now);
+            step.setQueuedAt(null);
+            step.setUpdatedAt(now);
+        }
+
+        if (staffTicketQueueService != null) {
+            staffTicketQueueService.recalculateDeadlinesOnStepStart(ticket, readySteps, now);
+        }
+
+        for (TicketStep step : readySteps) {
+            ticketStepRepository.save(step);
+        }
+
+        if (staffAvailabilitySyncService != null) {
+            staffAvailabilitySyncService.markBusy(staffId);
+        }
+
+        TicketStatus prevStatus = ticket.getStatus();
+        if (ticket.getStatus() == TicketStatus.ASSIGNED) {
+            ticket.setStatus(TicketStatus.IN_PROGRESS);
+        }
+        ticket = ticketRepository.save(ticket);
+
+        String note = (request != null && request.getNote() != null && !request.getNote().isBlank())
+                ? request.getNote().trim()
+                : "Bắt đầu xử lý vé từ đầu hàng chờ";
+        TicketHistory history = ticketHistoryMapper.toTicketHistory(
+                ticket, currentUser, ActionType.WORK_STARTED, prevStatus, ticket.getStatus(), note
+        );
+        if (history != null) {
+            ticketHistoryRepository.save(history);
+        }
+
+        if (notificationService != null) {
+            for (TicketStep step : readySteps) {
+                notificationService.notifyStepStarted(step, currentUser);
+            }
+            if (prevStatus != ticket.getStatus()) {
+                notificationService.notifySosTicketStatusChanged(ticket, prevStatus, ticket.getStatus());
+            }
+        }
+
+        return ticketMapper.toTicketResponse(ticket);
+    }
+
+    private boolean isPrerequisitesResolved(TicketStep step) {
+        if (step == null || step.getDependsOn() == null || step.getDependsOn().isEmpty()) {
+            return true;
+        }
+        return step.getDependsOn().stream()
+                .filter(dep -> dep != null && !dep.isDeleted() && dep.getStatus() != AssignmentStatus.CANCELLED)
+                .allMatch(dep -> dep.getStatus() == AssignmentStatus.RESOLVED
+                        || dep.getStatus() == AssignmentStatus.COMPLETED);
     }
 
     private void sendTicketStatusNotification(Ticket ticket, TicketStatus targetStatus) {

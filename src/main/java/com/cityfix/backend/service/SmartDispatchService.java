@@ -21,6 +21,14 @@ public interface SmartDispatchService {
             Collection<UUID> excludedStaffIds
     );
 
+    Optional<User> selectBestStaff(
+            Department department,
+            Step step,
+            Point ticketLocation,
+            Collection<UUID> excludedStaffIds,
+            boolean isLifeThreatening
+    );
+
     SmartDispatchRecommendationResponse recommendStaff(
             UUID departmentId,
             UUID stepId,
@@ -28,5 +36,15 @@ public interface SmartDispatchService {
             Double longitude,
             Collection<UUID> excludedStaffIds,
             Integer limit
+    );
+
+    SmartDispatchRecommendationResponse recommendStaff(
+            UUID departmentId,
+            UUID stepId,
+            Double latitude,
+            Double longitude,
+            Collection<UUID> excludedStaffIds,
+            Integer limit,
+            Boolean isLifeThreatening
     );
 }

@@ -46,6 +46,8 @@ class TicketWorkflowEngineTest {
     private NotificationService notificationService;
     @Mock
     private StaffAvailabilitySyncService staffAvailabilitySyncService;
+    @Mock
+    private StaffTicketQueueService staffTicketQueueService;
 
     @InjectMocks
     private TicketWorkflowEngineImpl workflowEngine;
@@ -641,5 +643,35 @@ class TicketWorkflowEngineTest {
         verify(staffAvailabilitySyncService).refreshAvailabilityOnStepFreed(eq(staff1.getUserId()));
         verify(staffAvailabilitySyncService).syncCompletedTasksCount(eq(staff1.getUserId()));
         verify(staffAvailabilitySyncService).markBusy(eq(staff2.getUserId()));
+    }
+
+    @Test
+    @DisplayName("handleStepCompletion_downstreamStaffAlreadyInProgress_queuesUnlockedStepAsAssigned")
+    void handleStepCompletion_downstreamStaffAlreadyInProgress_queuesUnlockedStepAsAssigned() {
+        User staff1 = User.builder().userId(UUID.randomUUID()).fullName("Staff 1").build();
+        User busyStaff2 = User.builder().userId(UUID.randomUUID()).fullName("Busy Staff 2").build();
+        mockStep1.setAssignee(staff1);
+        mockStep2.setAssignee(busyStaff2);
+
+        LocalDateTime queuedAt = LocalDateTime.now();
+        when(ticketStepRepository.findById(mockStep1.getId())).thenReturn(Optional.of(mockStep1));
+        when(ticketRepository.lockTicketRowById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket.getTicketId()));
+        when(ticketRepository.findById(mockTicket.getTicketId())).thenReturn(Optional.of(mockTicket));
+        when(ticketStepRepository.findByTicket_TicketIdOrderByCreatedAtAscIdAsc(mockTicket.getTicketId()))
+                .thenReturn(List.of(mockStep1, mockStep2));
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any()))
+                .thenReturn(new TicketHistory());
+        when(staffTicketQueueService.hasInProgressStep(busyStaff2.getUserId())).thenReturn(true);
+        when(staffTicketQueueService.nextQueueTimestamp(eq(busyStaff2.getUserId()), any())).thenReturn(queuedAt);
+
+        workflowEngine.handleStepCompletion(mockStep1.getId());
+
+        assertThat(mockStep2.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+        assertThat(mockStep2.getStartedAt()).isNull();
+        assertThat(mockStep2.getQueuedAt()).isEqualTo(queuedAt);
+        verify(notificationService, never()).notifyStepStarted(eq(mockStep2), any());
+        verify(notificationService).notifyStepAssigned(eq(mockStep2), any());
     }
 }

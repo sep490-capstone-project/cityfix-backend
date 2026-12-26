@@ -28,7 +28,7 @@ public class SmartDispatchController {
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
     @Operation(
             summary = "Gợi ý danh sách Đội thi công tối ưu (Smart Dispatch)",
-            description = "Gán thẳng 1 Staff đại diện cho cơ quan THIRD_PARTY; với WARD/CITY áp dụng lọc Tầng 1 (is_available = true, đúng cơ quan & chuyên môn của Step), Tầng 2 (ít việc đang mở nhất -> ít bước hoàn thành trong tháng hiện tại nhất), và Tầng 3 (ST_Distance PostGIS gần tọa độ sự cố nhất)."
+            description = "Gán thẳng 1 Staff đại diện cho cơ quan THIRD_PARTY; với WARD/CITY ưu tiên Staff rảnh (is_available = true, đúng cơ quan & chuyên môn -> ít việc đang mở -> ít bước hoàn thành trong tháng -> gần nhất). Nếu tất cả Staff phù hợp đều bận sẽ fallback sang hàng chờ: vé thường xét ít vé hàng chờ -> tổng ETA thấp nhất -> vị trí vé cuối hàng chờ gần nhất; vé SOS (isLifeThreatening = true) xét ít vé SOS đang mở -> ít vé IN_PROGRESS -> vị trí vé IN_PROGRESS gần nhất."
     )
     public ResponseEntity<BaseResponse<SmartDispatchRecommendationResponse>> recommendStaff(
             @RequestParam("departmentId") UUID departmentId,
@@ -36,10 +36,11 @@ public class SmartDispatchController {
             @RequestParam(value = "latitude", required = false) Double latitude,
             @RequestParam(value = "longitude", required = false) Double longitude,
             @RequestParam(value = "excludedStaffIds", required = false) List<UUID> excludedStaffIds,
-            @RequestParam(value = "limit", required = false) Integer limit
+            @RequestParam(value = "limit", required = false) Integer limit,
+            @RequestParam(value = "isLifeThreatening", required = false, defaultValue = "false") Boolean isLifeThreatening
     ) {
         SmartDispatchRecommendationResponse response = smartDispatchService.recommendStaff(
-                departmentId, stepId, latitude, longitude, excludedStaffIds, limit
+                departmentId, stepId, latitude, longitude, excludedStaffIds, limit, isLifeThreatening
         );
         return ResponseEntity.ok(BaseResponse.success("Gợi ý đội thi công tối ưu thành công", response));
     }

@@ -486,6 +486,11 @@ public enum ErrorCode {
     TICKET_STEP_INVALID_TARGET_STATUS(
             HttpStatus.BAD_REQUEST,
             "Trạng thái của bước tiền đề hoặc bước hậu đề không hợp lệ để nối phụ thuộc"
+    ),
+
+    TICKET_NOT_AT_QUEUE_HEAD(
+            HttpStatus.BAD_REQUEST,
+            "Chỉ có thể chuyển sang Đang xử lý (IN_PROGRESS) đối với vé đang ở đầu hàng chờ của bạn"
     );
 
     private final HttpStatus status;

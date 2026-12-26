@@ -10,6 +10,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import org.hibernate.validator.constraints.Range;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -32,6 +33,20 @@ public class AiAnalyzeRequest {
     )
     @NotEmpty(message = "Danh sách Media URL không được để trống")
     private List<String> mediaUrls;
+
+    @Schema(
+            description = "Vĩ độ vị trí hiện trường sự cố (tùy chọn; dùng để đối chiếu khu vực và bảng phân cấp quản lý trong DB, phải truyền cùng longitude)",
+            example = "10.776889"
+    )
+    @Range(min = -90, max = 90, message = "Vĩ độ (latitude) phải nằm trong khoảng [-90, 90]")
+    private Double latitude;
+
+    @Schema(
+            description = "Kinh độ vị trí hiện trường sự cố (tùy chọn; dùng để đối chiếu khu vực và bảng phân cấp quản lý trong DB, phải truyền cùng latitude)",
+            example = "106.700806"
+    )
+    @Range(min = -180, max = 180, message = "Kinh độ (longitude) phải nằm trong khoảng [-180, 180]")
+    private Double longitude;
 
     /**
      * Gom và làm sạch tất cả các URL hợp lệ (loại bỏ null, khoảng trắng thừa bằng trim())
@@ -56,5 +71,16 @@ public class AiAnalyzeRequest {
     @AssertTrue(message = "Ít nhất một Media URL hợp lệ là bắt buộc")
     public boolean isValidMediaProvided() {
         return !extractAllMediaUrls().isEmpty();
+    }
+
+    @JsonIgnore
+    @AssertTrue(message = "Phải truyền đồng thời cả latitude và longitude")
+    public boolean isValidCoordinatesPair() {
+        return (latitude == null && longitude == null) || (latitude != null && longitude != null);
+    }
+
+    @JsonIgnore
+    public boolean hasCoordinates() {
+        return latitude != null && longitude != null;
     }
 }

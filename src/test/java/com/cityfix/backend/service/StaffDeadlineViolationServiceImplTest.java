@@ -572,4 +572,28 @@ class StaffDeadlineViolationServiceImplTest {
         assertThat(result.get(1).getStaffId()).isEqualTo(staff1.getUserId());
         assertThat(result.get(1).getTotalViolations()).isZero();
     }
+
+    @Test
+    @DisplayName("scanAndRecordOverdueSteps_assignedStepInStaffQueue_skipsRecording")
+    void scanAndRecordOverdueSteps_assignedStepInStaffQueue_skipsRecording() {
+        LocalDateTime pastDeadline = LocalDateTime.now().minusMinutes(10);
+        TicketStep queuedStep = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(ticket)
+                .step(masterStep)
+                .assignee(staff1)
+                .status(AssignmentStatus.ASSIGNED)
+                .queuedAt(LocalDateTime.now().minusHours(2))
+                .deadline(pastDeadline)
+                .dependsOn(new HashSet<>())
+                .build();
+
+        when(ticketStepRepository.findOverdueActiveSteps(any(), any(), any())).thenReturn(List.of(queuedStep));
+
+        int recorded = service.scanAndRecordOverdueSteps();
+
+        assertThat(recorded).isZero();
+        verify(violationRepository, never()).saveAndFlush(any());
+        verify(notificationService, never()).notifyStepDeadlineExceeded(any(), any(), any(), anyBoolean());
+    }
 }

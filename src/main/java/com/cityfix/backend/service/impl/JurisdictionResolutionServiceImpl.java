@@ -11,6 +11,11 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -45,6 +50,39 @@ public class JurisdictionResolutionServiceImpl implements JurisdictionResolution
         }
 
         ZoneCategoryJurisdictionRepository.JurisdictionResolutionProjection match = matchOpt.get();
+        return toResolutionResponse(match);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<JurisdictionResolutionResponse> resolveAllJurisdictions(double latitude, double longitude) {
+        if (Double.isNaN(latitude) || latitude < -90.0 || latitude > 90.0) {
+            throw new AppException(ErrorCode.INVALID_REQUEST, "Vĩ độ (latitude) phải nằm trong khoảng [-90, 90]");
+        }
+        if (Double.isNaN(longitude) || longitude < -180.0 || longitude > 180.0) {
+            throw new AppException(ErrorCode.INVALID_REQUEST, "Kinh độ (longitude) phải nằm trong khoảng [-180, 180]");
+        }
+
+        List<ZoneCategoryJurisdictionRepository.JurisdictionResolutionProjection> matches =
+                zoneCategoryJurisdictionRepository.resolveAllJurisdictionsByPoint(latitude, longitude);
+        if (matches == null || matches.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        // Giữ 1 vùng có priority cao nhất / gần nhất cho mỗi categoryId
+        Map<UUID, JurisdictionResolutionResponse> bestByCategory = new LinkedHashMap<>();
+        for (ZoneCategoryJurisdictionRepository.JurisdictionResolutionProjection match : matches) {
+            if (match == null || match.getCategoryId() == null) {
+                continue;
+            }
+            bestByCategory.putIfAbsent(match.getCategoryId(), toResolutionResponse(match));
+        }
+        return new ArrayList<>(bestByCategory.values());
+    }
+
+    private JurisdictionResolutionResponse toResolutionResponse(
+            ZoneCategoryJurisdictionRepository.JurisdictionResolutionProjection match
+    ) {
         return JurisdictionResolutionResponse.builder()
                 .matched(true)
                 .zoneId(match.getZoneId())
