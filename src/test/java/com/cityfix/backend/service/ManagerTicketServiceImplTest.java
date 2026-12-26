@@ -86,6 +86,8 @@ class ManagerTicketServiceImplTest {
     @Mock
     private StaffDeadlineViolationService staffDeadlineViolationService;
     @Mock
+    private StaffTicketQueueService staffTicketQueueService;
+    @Mock
     private TicketStepSubStepRepository ticketStepSubStepRepository;
     @Mock
     private StepAcceptanceSubmissionRepository stepAcceptanceSubmissionRepository;
@@ -2663,5 +2665,69 @@ class ManagerTicketServiceImplTest {
 
         verify(ticketStepRepository, never()).save(any());
         verify(ticketWorkflowEngine, never()).handleStepCompletion(any());
+    }
+
+    @Test
+    @DisplayName("reviewTicket_whenStaffAlreadyHasInProgress_keepsAnchorStepAndTicketAssignedInQueue")
+    void reviewTicket_whenStaffAlreadyHasInProgress_keepsAnchorStepAndTicketAssignedInQueue() {
+        mockCurrentUser(managerUser);
+
+        Department dept = Department.builder().departmentId(UUID.randomUUID()).name("Phòng Cây Xanh").build();
+        UserDepartment ud = UserDepartment.builder().user(staffUser).department(dept).build();
+        staffUser.setUserDepartments(List.of(ud));
+        staffUser.setStatus(com.cityfix.backend.model.enums.UserStatus.ACTIVE);
+
+        UUID subCatId = UUID.randomUUID();
+        SubCategory subCat = SubCategory.builder().subCategoryId(subCatId).name("Cây ngã").isActive(true).build();
+        UUID masterStepId = UUID.randomUUID();
+        Step masterStep = Step.builder().stepId(masterStepId).stepName("Cưa cây").duration(3).build();
+
+        ticket.setStatus(TicketStatus.INITIATED);
+        ticket.setSteps(new ArrayList<>());
+        ticket.setSubCategories(new ArrayList<>());
+
+        ReviewTicketRequest req = new ReviewTicketRequest();
+        req.setSubCategoryIds(List.of(subCatId));
+        req.setIsLifeThreatening(true);
+        ReviewTicketRequest.StepAssignmentRequest stepReq = ReviewTicketRequest.StepAssignmentRequest.builder()
+                .stepId(masterStepId)
+                .assigneeId(staffUser.getUserId())
+                .dependsOnStepIds(Collections.emptyList())
+                .build();
+        req.setSteps(List.of(stepReq));
+
+        LocalDateTime queuedAt = LocalDateTime.now();
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        when(subCategoryRepository.findAllById(List.of(subCatId))).thenReturn(List.of(subCat));
+        when(stepRepository.findAllById(Set.of(masterStepId))).thenReturn(List.of(masterStep));
+        when(userRepository.findAllById(Set.of(staffUser.getUserId()))).thenReturn(List.of(staffUser));
+        when(ticketStepRepository.saveAll(any())).thenAnswer(inv -> {
+            List<TicketStep> list = inv.getArgument(0);
+            for (TicketStep ts : list) {
+                if (ts.getId() == null) {
+                    ts.setId(UUID.randomUUID());
+                }
+            }
+            return list;
+        });
+        when(staffTicketQueueService.hasInProgressStep(staffUser.getUserId())).thenReturn(true);
+        when(staffTicketQueueService.nextQueueTimestamp(eq(staffUser.getUserId()), any())).thenReturn(queuedAt);
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any())).thenReturn(new TicketHistory());
+        when(ticketMapper.toTicketResponse(any(Ticket.class))).thenAnswer(inv -> {
+            Ticket t = inv.getArgument(0);
+            return TicketResponse.builder().id(t.getTicketId()).status(t.getStatus()).build();
+        });
+
+        TicketResponse response = managerTicketService.reviewTicket(ticketId, req);
+
+        assertThat(response.getStatus()).isEqualTo(TicketStatus.ASSIGNED);
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.ASSIGNED);
+        assertThat(ticket.getSteps()).hasSize(1);
+        assertThat(ticket.getSteps().get(0).getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+        assertThat(ticket.getSteps().get(0).getStartedAt()).isNull();
+        assertThat(ticket.getSteps().get(0).getQueuedAt()).isEqualTo(queuedAt);
+        verify(notificationService, never()).notifyStepStarted(any(), any());
+        verify(notificationService).notifyStepAssigned(eq(ticket.getSteps().get(0)), eq(managerUser));
     }
 }

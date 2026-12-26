@@ -59,6 +59,8 @@ class TicketStepServiceImplTest {
     @Mock
     private com.cityfix.backend.service.impl.ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     @Mock
+    private StaffTicketQueueService staffTicketQueueService;
+    @Mock
     private com.cityfix.backend.repository.TicketStepSubStepRepository ticketStepSubStepRepository;
     @Mock
     private com.cityfix.backend.repository.StepAcceptanceSubmissionRepository stepAcceptanceSubmissionRepository;
@@ -881,5 +883,22 @@ class TicketStepServiceImplTest {
 
         assertThat(response.isCompleted()).isTrue();
         assertThat(response.getCompletedById()).isEqualTo(staffUser.getUserId());
+    }
+
+    @Test
+    @DisplayName("updateTicketStepStatus_toInProgressWhenNotAtQueueHead_throwsTicketNotAtQueueHead")
+    void updateTicketStepStatus_toInProgressWhenNotAtQueueHead_throwsTicketNotAtQueueHead() {
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.ASSIGNED);
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
+        doThrow(new AppException(ErrorCode.TICKET_NOT_AT_QUEUE_HEAD))
+                .when(staffTicketQueueService).validateStepAtQueueHead(staffUser.getUserId(), step);
+
+        assertThatThrownBy(() -> ticketStepService.updateTicketStepStatus(stepId, AssignmentStatus.IN_PROGRESS))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.TICKET_NOT_AT_QUEUE_HEAD);
+
+        verify(ticketStepRepository, never()).save(any());
     }
 }

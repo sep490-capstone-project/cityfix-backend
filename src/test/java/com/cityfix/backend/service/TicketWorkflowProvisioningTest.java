@@ -69,6 +69,8 @@ class TicketWorkflowProvisioningTest {
     private JurisdictionResolutionService jurisdictionResolutionService;
     @Mock
     private SmartDispatchService smartDispatchService;
+    @Mock
+    private StaffTicketQueueService staffTicketQueueService;
 
     @InjectMocks
     private TicketWorkflowEngineImpl workflowEngine;
@@ -297,11 +299,13 @@ class TicketWorkflowProvisioningTest {
         TicketStep tsTree = createdSteps.get(1);
 
         assertThat(tsPower.getStepNumber()).isEqualTo(1);
-        assertThat(tsPower.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
-        assertThat(tsPower.getStartedAt()).isNull();
+        assertThat(tsPower.getStatus()).isEqualTo(AssignmentStatus.IN_PROGRESS);
+        assertThat(tsPower.getStartedAt()).isNotNull();
+        assertThat(tsPower.getQueuedAt()).isNull();
         assertThat(tsPower.getDeadline()).isEqualTo(createdAt.plusHours(2));
         assertThat(tsPower.getDependsOn()).isEmpty();
         assertThat(tsPower.getSubSteps()).hasSize(1);
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
 
         assertThat(tsTree.getStepNumber()).isEqualTo(2);
         assertThat(tsTree.getStartedAt()).isNull();
@@ -609,5 +613,53 @@ class TicketWorkflowProvisioningTest {
 
         verify(ticketRepository, never()).lockTicketRowById(any());
         verify(ticketStepRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("instantiateWorkflowSteps_whenAnchorStaffAlreadyHasInProgress_queuesAnchorAsAssigned")
+    void instantiateWorkflowSteps_whenAnchorStaffAlreadyHasInProgress_queuesAnchorAsAssigned() {
+        Workflow workflow = Workflow.builder().workflowId(UUID.randomUUID()).name("Cây ngã").isActive(true).build();
+        WorkflowStep wsTree = WorkflowStep.builder()
+                .id(UUID.randomUUID()).workflow(workflow).step(stepCutTree).orderIndex(1).dependsOn(new HashSet<>()).build();
+        WorkflowDispatchPlan plan = WorkflowDispatchPlan.matched(workflow, List.of(
+                WorkflowDispatchPlan.PlannedWorkflowStep.builder()
+                        .workflowStep(wsTree)
+                        .effectiveManagementLevel(ManagementLevel.WARD)
+                        .department(deptWard)
+                        .assignee(staffWard1)
+                        .dependsOnMasterStepIds(Collections.emptySet())
+                        .build()
+        ));
+
+        LocalDateTime now = LocalDateTime.now();
+        Ticket ticket = Ticket.builder()
+                .ticketId(UUID.randomUUID())
+                .createdAt(now)
+                .status(TicketStatus.ASSIGNED)
+                .steps(new ArrayList<>())
+                .build();
+
+        when(ticketStepRepository.saveAll(any())).thenAnswer(inv -> {
+            List<TicketStep> list = inv.getArgument(0);
+            for (TicketStep ts : list) {
+                if (ts.getId() == null) {
+                    ts.setId(UUID.randomUUID());
+                }
+            }
+            return list;
+        });
+        when(staffTicketQueueService.hasInProgressStep(staffWard1.getUserId())).thenReturn(true);
+        when(staffTicketQueueService.nextQueueTimestamp(eq(staffWard1.getUserId()), any())).thenReturn(now);
+        when(ticketStepSubStepRepository.findTicketStepIdsWithExistingSubSteps(anyCollection())).thenReturn(Collections.emptyList());
+        when(subStepRepository.findByStep_StepIdInAndIsDeletedFalseOrderByOrderIndexAscCreatedAtAsc(anyCollection())).thenReturn(Collections.emptyList());
+
+        List<TicketStep> created = workflowEngine.instantiateWorkflowSteps(ticket, plan);
+
+        assertThat(created).hasSize(1);
+        assertThat(created.get(0).getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
+        assertThat(created.get(0).getStartedAt()).isNull();
+        assertThat(created.get(0).getQueuedAt()).isNotNull();
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.ASSIGNED);
+        verify(notificationService, never()).notifyStepStarted(any(), any());
     }
 }

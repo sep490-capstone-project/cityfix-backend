@@ -164,6 +164,7 @@ public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
           AND ts.deadline < :now
           AND ts.status IN :activeStatuses
           AND ts.ticket.status NOT IN :excludedTicketStatuses
+          AND NOT (ts.status = com.cityfix.backend.model.enums.AssignmentStatus.ASSIGNED AND ts.queuedAt IS NOT NULL)
         """)
     List<TicketStep> findOverdueActiveSteps(
             @Param("now") LocalDateTime now,
@@ -202,4 +203,58 @@ public interface TicketStepRepository extends JpaRepository<TicketStep, UUID> {
             @Param("monthStart") LocalDateTime monthStart,
             @Param("nextMonthStart") LocalDateTime nextMonthStart
     );
+
+    @Query("""
+        SELECT CASE WHEN COUNT(ts) > 0 THEN true ELSE false END
+        FROM TicketStep ts
+        WHERE ts.assignee.userId = :assigneeId
+          AND ts.isDeleted = false
+          AND ts.status = com.cityfix.backend.model.enums.AssignmentStatus.IN_PROGRESS
+          AND ts.ticket.status NOT IN :excludedTicketStatuses
+        """)
+    boolean existsInProgressStepByAssignee(
+            @Param("assigneeId") UUID assigneeId,
+            @Param("excludedTicketStatuses") Collection<TicketStatus> excludedTicketStatuses
+    );
+
+    @EntityGraph(attributePaths = {"ticket", "ticket.ticketLocation", "ticket.ticketAssessment", "step", "assignee"})
+    @Query("""
+        SELECT ts FROM TicketStep ts
+        WHERE ts.assignee.userId IN :assigneeIds
+          AND ts.isDeleted = false
+          AND ts.status IN :activeStatuses
+          AND ts.ticket.status NOT IN :excludedTicketStatuses
+        """)
+    List<TicketStep> findActiveStepsByAssigneeIds(
+            @Param("assigneeIds") Collection<UUID> assigneeIds,
+            @Param("activeStatuses") Collection<AssignmentStatus> activeStatuses,
+            @Param("excludedTicketStatuses") Collection<TicketStatus> excludedTicketStatuses
+    );
+
+    @EntityGraph(attributePaths = {
+            "ticket", "ticket.user", "ticket.user.userProfile",
+            "ticket.ticketLocation", "ticket.ticketAssessment",
+            "step", "assignee", "dependsOn"
+    })
+    @Query("""
+        SELECT ts FROM TicketStep ts
+        WHERE ts.assignee.userId = :assigneeId
+          AND ts.isDeleted = false
+          AND ts.status = com.cityfix.backend.model.enums.AssignmentStatus.ASSIGNED
+          AND ts.ticket.status NOT IN :excludedTicketStatuses
+        ORDER BY COALESCE(ts.queuedAt, ts.createdAt) ASC, ts.createdAt ASC, ts.id ASC
+        """)
+    List<TicketStep> findAssignedStepsForQueueByAssignee(
+            @Param("assigneeId") UUID assigneeId,
+            @Param("excludedTicketStatuses") Collection<TicketStatus> excludedTicketStatuses
+    );
+
+    @Query("""
+        SELECT MAX(ts.queuedAt) FROM TicketStep ts
+        WHERE ts.assignee.userId = :assigneeId
+          AND ts.isDeleted = false
+          AND ts.status = com.cityfix.backend.model.enums.AssignmentStatus.ASSIGNED
+          AND ts.queuedAt IS NOT NULL
+        """)
+    LocalDateTime findMaxQueuedAtByAssignee(@Param("assigneeId") UUID assigneeId);
 }

@@ -1,12 +1,20 @@
 package com.cityfix.backend.service.impl;
 
+import com.cityfix.backend.exception.AppException;
+import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.model.dto.request.AiAnalyzeRequest;
 import com.cityfix.backend.model.dto.response.AiAnalyzeResponse;
+import com.cityfix.backend.model.dto.response.JurisdictionResolutionResponse;
+import com.cityfix.backend.model.dto.response.LocationBoundary;
 import com.cityfix.backend.model.entity.Category;
 import com.cityfix.backend.model.entity.SubCategory;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.Priority;
+import com.cityfix.backend.model.enums.ZoneType;
 import com.cityfix.backend.repository.CategoryRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
+import com.cityfix.backend.service.JurisdictionResolutionService;
+import com.cityfix.backend.service.LocationService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,6 +35,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -38,6 +47,12 @@ class AiServiceImplTest {
 
     @Mock
     private SubCategoryRepository subCategoryRepository;
+
+    @Mock
+    private LocationService locationService;
+
+    @Mock
+    private JurisdictionResolutionService jurisdictionResolutionService;
 
     @Mock
     private RestTemplate restTemplate;
@@ -53,7 +68,9 @@ class AiServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        aiService = new AiServiceImpl(categoryRepository, subCategoryRepository) {
+        aiService = new AiServiceImpl(
+                categoryRepository, subCategoryRepository, locationService, jurisdictionResolutionService
+        ) {
             @Override
             MediaData downloadSingleMedia(String mediaUrl) {
                 return new MediaData("image/jpeg", "dGVzdA==");
@@ -555,5 +572,141 @@ class AiServiceImplTest {
         assertThat(parts).hasSize(8); // capped at 7 inlineData parts + 1 text prompt part
         long mediaPartsCount = parts.stream().filter(p -> p.containsKey("inlineData")).count();
         assertThat(mediaPartsCount).isEqualTo(7);
+    }
+
+    @Test
+    @DisplayName("Khi request có latitude và longitude thuộc vùng CITY (ví dụ Cây xanh cấp Thành phố), Prompt nạp ngữ cảnh khu vực + phân cấp DB và Response trả kèm thông tin khu vực")
+    void analyze_withCoordinatesMatchingCityZone_injectsLocationAndJurisdictionIntoPromptAndResponse() {
+        Category catCayXanhTp = Category.builder()
+                .categoryId(UUID.randomUUID())
+                .name("Cây xanh cấp Thành phố")
+                .description("Sự cố cây xanh trên các tuyến đường trục chính, công viên do Thành phố quản lý")
+                .isActive(true)
+                .build();
+        Category catCayXanhPhuong = Category.builder()
+                .categoryId(UUID.randomUUID())
+                .name("Cây xanh cấp Phường")
+                .description("Sự cố cây xanh trong đường hẻm, khu dân cư do Phường quản lý")
+                .isActive(true)
+                .build();
+        SubCategory subCayNgaTp = SubCategory.builder()
+                .subCategoryId(UUID.randomUUID())
+                .category(catCayXanhTp)
+                .name("Cây ngã đổ (Cấp Thành phố)")
+                .description("Cây xanh bật gốc hoặc gãy cành lớn trên tuyến đường trục chính cấp Thành phố")
+                .priority(Priority.HIGH)
+                .defaultLevel(ManagementLevel.CITY)
+                .sla(12)
+                .isActive(true)
+                .build();
+        SubCategory subCayNgaPhuong = SubCategory.builder()
+                .subCategoryId(UUID.randomUUID())
+                .category(catCayXanhPhuong)
+                .name("Cây ngã đổ (Cấp Phường)")
+                .description("Cây xanh bật gốc hoặc gãy cành lớn trong khu vực Phường")
+                .priority(Priority.MEDIUM)
+                .defaultLevel(ManagementLevel.WARD)
+                .sla(24)
+                .isActive(true)
+                .build();
+
+        when(categoryRepository.findAllByIsDeletedFalse()).thenReturn(List.of(catCayXanhTp, catCayXanhPhuong, catKhac));
+        when(subCategoryRepository.findByIsActiveTrueAndIsDeletedFalse()).thenReturn(List.of(subCayNgaTp, subCayNgaPhuong, subKhac));
+        when(subCategoryRepository.findById(subCayNgaTp.getSubCategoryId())).thenReturn(Optional.of(subCayNgaTp));
+
+        when(locationService.getBoundaryFromCoordinates(10.776889, 106.700806)).thenReturn(
+                LocationBoundary.builder().province("TP. Hồ Chí Minh").ward("Phường Bến Nghé").build()
+        );
+        JurisdictionResolutionResponse cityZoneMatch = JurisdictionResolutionResponse.builder()
+                .matched(true)
+                .zoneId(UUID.randomUUID())
+                .zoneCode("ROAD_LE_LOI")
+                .zoneName("Đường Lê Lợi (Trục chính)")
+                .zoneType(ZoneType.ROAD)
+                .bufferMeters(30)
+                .categoryId(catCayXanhTp.getCategoryId())
+                .categoryName(catCayXanhTp.getName())
+                .resolvedManagementLevel(ManagementLevel.CITY)
+                .priority(10)
+                .distanceMeters(5.2)
+                .build();
+        when(jurisdictionResolutionService.resolveAllJurisdictions(10.776889, 106.700806))
+                .thenReturn(List.of(cityZoneMatch));
+
+        String geminiJson = String.format("""
+                {
+                  "candidates": [
+                    {
+                      "content": {
+                        "parts": [
+                          {
+                            "text": "{\\"isValidIssue\\": true, \\"subCategoryIds\\": [\\"%s\\"], \\"severityScore\\": 8.0, \\"impact\\": 8.0, \\"urgency\\": 7.5, \\"context\\": 7.0, \\"confidenceScore\\": 92.0, \\"description\\": \\"Cây xanh bật gốc chắn ngang mặt đường trục chính\\", \\"priorityReasoning\\": \\"Cây ngã chắn làn xe gây cản trở lưu thông nghiêm trọng.\\"}"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+                """, subCayNgaTp.getSubCategoryId());
+        when(restTemplate.postForEntity(anyString(), any(HttpEntity.class), eq(String.class)))
+                .thenReturn(new ResponseEntity<>(geminiJson, HttpStatus.OK));
+
+        AiAnalyzeRequest request = AiAnalyzeRequest.builder()
+                .mediaUrls(List.of("https://example.com/fallen-tree.jpg"))
+                .latitude(10.776889)
+                .longitude(106.700806)
+                .build();
+
+        AiAnalyzeResponse response = aiService.analyze(request);
+
+        assertThat(response.getIsValidIssue()).isTrue();
+        assertThat(response.getSubCategoryIds()).containsExactly(subCayNgaTp.getSubCategoryId());
+        assertThat(response.getSubCategoryNames()).containsExactly("Cây ngã đổ (Cấp Thành phố)");
+        assertThat(response.getResolvedProvince()).isEqualTo("TP. Hồ Chí Minh");
+        assertThat(response.getResolvedWard()).isEqualTo("Phường Bến Nghé");
+        assertThat(response.getMatchedJurisdictions()).hasSize(1);
+        assertThat(response.getMatchedJurisdictions().get(0).getResolvedManagementLevel()).isEqualTo(ManagementLevel.CITY);
+
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<HttpEntity<Map<String, Object>>> entityCaptor = ArgumentCaptor.forClass(HttpEntity.class);
+        verify(restTemplate).postForEntity(anyString(), entityCaptor.capture(), eq(String.class));
+        String promptText = entityCaptor.getValue().getBody().toString();
+        assertThat(promptText)
+                .contains("THÔNG TIN KHU VỰC & PHÂN CẤP QUẢN LÝ TỪ DATABASE TẠI TỌA ĐỘ HIỆN TRƯỜNG")
+                .contains("Phường Bến Nghé")
+                .contains("TP. Hồ Chí Minh")
+                .contains("Đường Lê Lợi (Trục chính)")
+                .contains("CITY (Cấp Thành phố)")
+                .contains("Cấp quản lý mặc định: CITY")
+                .contains("Cấp quản lý mặc định: WARD")
+                .contains("QUY TẮC PHÂN LOẠI THEO KHU VỰC & PHÂN CẤP QUẢN LÝ");
+    }
+
+    @Test
+    @DisplayName("Khi chỉ truyền latitude mà thiếu longitude hoặc tọa độ ngoài biên, ném AppException INVALID_REQUEST")
+    void analyze_withIncompleteOrInvalidCoordinates_throwsInvalidRequest() {
+        AiAnalyzeRequest missingLng = AiAnalyzeRequest.builder()
+                .mediaUrls(List.of("https://example.com/1.jpg"))
+                .latitude(10.77)
+                .longitude(null)
+                .build();
+
+        assertThatThrownBy(() -> aiService.analyze(missingLng))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+
+        AiAnalyzeRequest outOfRange = AiAnalyzeRequest.builder()
+                .mediaUrls(List.of("https://example.com/1.jpg"))
+                .latitude(95.0)
+                .longitude(106.7)
+                .build();
+
+        assertThatThrownBy(() -> aiService.analyze(outOfRange))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INVALID_REQUEST);
+
+        verifyNoInteractions(restTemplate);
     }
 }

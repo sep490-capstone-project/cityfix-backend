@@ -1,6 +1,7 @@
 package com.cityfix.backend.controller;
 
 import com.cityfix.backend.model.dto.response.BaseResponse;
+import com.cityfix.backend.model.dto.response.StaffQueuedTicketResponse;
 import com.cityfix.backend.model.dto.response.TicketResponse;
 import com.cityfix.backend.model.enums.AssignmentStatus;
 import com.cityfix.backend.service.StaffTicketService;
@@ -44,12 +45,36 @@ public class StaffTicketController {
 
     @PutMapping("/{id}/status")
     @PreAuthorize("hasAnyRole('STAFF', 'ADMIN')")
-    @Operation(summary = "Cập nhật trạng thái vé", description = "Cán bộ thay đổi trạng thái vé. Hỗ trợ các trạng thái INITIATED, OPEN, ASSIGNED, IN_PROGRESS, RESOLVED, COMPLETED.")
+    @Operation(summary = "Cập nhật trạng thái vé", description = "Cán bộ thay đổi trạng thái vé. Hỗ trợ các trạng thái INITIATED, OPEN, ASSIGNED, IN_PROGRESS, RESOLVED, COMPLETED. Khi STAFF chuyển sang IN_PROGRESS bắt buộc phải là vé đầu hàng chờ (ưu tiên SOS trước, sau đó FIFO).")
     public ResponseEntity<BaseResponse<TicketResponse>> updateTicketStatus(
             @PathVariable java.util.UUID id,
             @RequestParam com.cityfix.backend.model.enums.TicketStatus targetStatus,
             @RequestBody(required = false) @jakarta.validation.Valid com.cityfix.backend.model.dto.request.UpdateStaffTicketStatusRequest request) {
         TicketResponse response = staffTicketService.updateTicketStatus(id, targetStatus, request);
         return ResponseEntity.ok(BaseResponse.success("Cập nhật trạng thái vé thành công", response));
+    }
+
+    @GetMapping("/queue")
+    @PreAuthorize("hasRole('STAFF')")
+    @Operation(
+            summary = "Lấy hàng chờ vé (Priority FIFO) của cán bộ hiện tại",
+            description = "Trả về danh sách các vé đang ở trạng thái ASSIGNED (đủ điều kiện tiên quyết) của cán bộ theo thứ tự ưu tiên: vé SOS đứng đầu (FIFO theo thời điểm vào hàng chờ), tiếp theo là vé thường (FIFO). Chỉ vé có queuePosition = 1 (canStart = true) mới được phép chuyển sang IN_PROGRESS."
+    )
+    public ResponseEntity<BaseResponse<java.util.List<StaffQueuedTicketResponse>>> getMyQueuedTickets() {
+        java.util.List<StaffQueuedTicketResponse> response = staffTicketService.getMyQueuedTickets();
+        return ResponseEntity.ok(BaseResponse.success("Lấy hàng chờ vé của cán bộ thành công", response));
+    }
+
+    @PatchMapping("/{id}/start")
+    @PreAuthorize("hasRole('STAFF')")
+    @Operation(
+            summary = "Bắt đầu xử lý vé ở đầu hàng chờ (ASSIGNED -> IN_PROGRESS)",
+            description = "Chuyển vé ở vị trí đầu hàng chờ (queuePosition = 1, ưu tiên vé SOS trước) của cán bộ từ ASSIGNED sang IN_PROGRESS, tự động tính lại deadline theo SLA bước xử lý và đôn các vé phía sau lên đầu hàng chờ. Không giới hạn số lượng vé IN_PROGRESS của cán bộ."
+    )
+    public ResponseEntity<BaseResponse<TicketResponse>> startQueuedTicket(
+            @PathVariable java.util.UUID id,
+            @RequestBody(required = false) @jakarta.validation.Valid com.cityfix.backend.model.dto.request.UpdateStaffTicketStatusRequest request) {
+        TicketResponse response = staffTicketService.startQueuedTicket(id, request);
+        return ResponseEntity.ok(BaseResponse.success("Bắt đầu xử lý vé từ hàng chờ thành công", response));
     }
 }

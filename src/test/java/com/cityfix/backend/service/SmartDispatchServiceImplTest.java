@@ -7,6 +7,8 @@ import com.cityfix.backend.model.entity.Department;
 import com.cityfix.backend.model.entity.Role;
 import com.cityfix.backend.model.entity.Specialty;
 import com.cityfix.backend.model.entity.Step;
+import com.cityfix.backend.model.entity.Ticket;
+import com.cityfix.backend.model.entity.TicketStep;
 import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.enums.AssignmentStatus;
 import com.cityfix.backend.model.enums.ManagementLevel;
@@ -579,5 +581,245 @@ class SmartDispatchServiceImplTest {
                 .contains("::geography")
                 .contains("ST_SetSRID(ST_MakePoint(:ticketLng, :ticketLat), 4326)::geography")
                 .contains("ASC NULLS LAST");
+    }
+
+    // ─── Queue Wait Fallback (Normal Ticket: isLifeThreatening = false) ─────
+
+    @Test
+    @DisplayName("selectBestStaff_allBusyNormal_prefersFewestQueuedTicketsFirst")
+    void selectBestStaff_allBusyNormal_prefersFewestQueuedTicketsFirst() {
+        UUID staffAId = UUID.randomUUID();
+        UUID staffBId = UUID.randomUUID();
+        User staffA = User.builder().userId(staffAId).fullName("Đội A (0 hàng chờ)").build();
+        User staffB = User.builder().userId(staffBId).fullName("Đội B (1 hàng chờ)").build();
+
+        when(userRepository.findSmartDispatchCandidates(
+                any(), anyBoolean(), any(), anyBoolean(), anyCollection(),
+                anyBoolean(), anyDouble(), anyDouble(), any(), any(), anyInt()
+        )).thenReturn(Collections.emptyList());
+
+        when(userRepository.findBusySmartDispatchCandidates(
+                any(), anyBoolean(), any(), anyBoolean(), anyCollection(),
+                anyBoolean(), anyDouble(), anyDouble(), any(), any()
+        )).thenReturn(List.of(
+                candidate(staffBId, "Đội B", false, 2, 0, 0, 50.0),
+                candidate(staffAId, "Đội A", false, 1, 5, 10, 5000.0)
+        ));
+
+        LocalDateTime now = LocalDateTime.now();
+        Ticket tA1 = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).isLifeThreatening(false).build();
+        Ticket tB1 = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).isLifeThreatening(false).build();
+        Ticket tB2 = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.ASSIGNED).isLifeThreatening(false).build();
+
+        TicketStep tsA1 = TicketStep.builder().id(UUID.randomUUID()).ticket(tA1).assignee(staffA)
+                .status(AssignmentStatus.IN_PROGRESS).deadline(now.plusHours(5)).step(Step.builder().duration(5).build()).build();
+        TicketStep tsB1 = TicketStep.builder().id(UUID.randomUUID()).ticket(tB1).assignee(staffB)
+                .status(AssignmentStatus.IN_PROGRESS).deadline(now.plusHours(1)).step(Step.builder().duration(1).build()).build();
+        TicketStep tsB2 = TicketStep.builder().id(UUID.randomUUID()).ticket(tB2).assignee(staffB)
+                .status(AssignmentStatus.ASSIGNED).queuedAt(now.minusMinutes(5)).step(Step.builder().duration(1).build()).build();
+
+        when(ticketStepRepository.findActiveStepsByAssigneeIds(anyCollection(), anyCollection(), anyCollection()))
+                .thenReturn(List.of(tsA1, tsB1, tsB2));
+        when(userRepository.findByUserIdAndIsDeletedFalse(staffAId)).thenReturn(Optional.of(staffA));
+
+        Optional<User> result = smartDispatchService.selectBestStaff(wardDepartment, stepWithSpecialty, ticketPoint);
+
+        assertThat(result).contains(staffA);
+    }
+
+    @Test
+    @DisplayName("selectBestStaff_allBusyNormalZeroQueue_comparesInProgressDeadlinePlusOtherStepSla")
+    void selectBestStaff_allBusyNormalZeroQueue_comparesInProgressDeadlinePlusOtherStepSla() {
+        UUID staffAId = UUID.randomUUID();
+        UUID staffBId = UUID.randomUUID();
+        User staffA = User.builder().userId(staffAId).fullName("Đội A").build();
+        User staffB = User.builder().userId(staffBId).fullName("Đội B").build();
+
+        when(userRepository.findSmartDispatchCandidates(
+                any(), anyBoolean(), any(), anyBoolean(), anyCollection(),
+                anyBoolean(), anyDouble(), anyDouble(), any(), any(), anyInt()
+        )).thenReturn(Collections.emptyList());
+
+        when(userRepository.findBusySmartDispatchCandidates(
+                any(), anyBoolean(), any(), anyBoolean(), anyCollection(),
+                anyBoolean(), anyDouble(), anyDouble(), any(), any()
+        )).thenReturn(List.of(
+                candidate(staffAId, "Đội A", false, 2, 0, 0, 100.0),
+                candidate(staffBId, "Đội B", false, 1, 5, 10, 800.0)
+        ));
+
+        LocalDateTime now = LocalDateTime.now();
+        // Staff A: 1 ticket IN_PROGRESS -> step1 còn 1h + step2 cùng ticket (SLA 4h) = 5h
+        Ticket tA = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).isLifeThreatening(false).build();
+        TicketStep tsA1 = TicketStep.builder().id(UUID.randomUUID()).ticket(tA).assignee(staffA)
+                .status(AssignmentStatus.IN_PROGRESS).deadline(now.plusHours(1)).step(Step.builder().duration(2).build()).build();
+        TicketStep tsA2 = TicketStep.builder().id(UUID.randomUUID()).ticket(tA).assignee(staffA)
+                .status(AssignmentStatus.ASSIGNED).step(Step.builder().duration(4).build()).build();
+
+        // Staff B: 1 ticket IN_PROGRESS -> step1 còn 3h (không có step phụ) = 3h -> THẮNG
+        Ticket tB = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).isLifeThreatening(false).build();
+        TicketStep tsB1 = TicketStep.builder().id(UUID.randomUUID()).ticket(tB).assignee(staffB)
+                .status(AssignmentStatus.IN_PROGRESS).deadline(now.plusHours(3)).step(Step.builder().duration(3).build()).build();
+
+        when(ticketStepRepository.findActiveStepsByAssigneeIds(anyCollection(), anyCollection(), anyCollection()))
+                .thenReturn(List.of(tsA1, tsA2, tsB1));
+        when(userRepository.findByUserIdAndIsDeletedFalse(staffBId)).thenReturn(Optional.of(staffB));
+
+        Optional<User> result = smartDispatchService.selectBestStaff(wardDepartment, stepWithSpecialty, ticketPoint);
+
+        assertThat(result).contains(staffB);
+    }
+
+    @Test
+    @DisplayName("selectBestStaff_allBusyNormalPositiveQueueTied_comparesInProgressPlusQueuedThenTailTicketLocation")
+    void selectBestStaff_allBusyNormalPositiveQueueTied_comparesInProgressPlusQueuedThenTailTicketLocation() {
+        UUID staffFarId = UUID.randomUUID();
+        UUID staffNearId = UUID.randomUUID();
+        User staffFar = User.builder().userId(staffFarId).fullName("Đội Xa Cuối Hàng Chờ").build();
+        User staffNear = User.builder().userId(staffNearId).fullName("Đội Gần Cuối Hàng Chờ").build();
+
+        when(userRepository.findSmartDispatchCandidates(
+                any(), anyBoolean(), any(), anyBoolean(), anyCollection(),
+                anyBoolean(), anyDouble(), anyDouble(), any(), any(), anyInt()
+        )).thenReturn(Collections.emptyList());
+
+        when(userRepository.findBusySmartDispatchCandidates(
+                any(), anyBoolean(), any(), anyBoolean(), anyCollection(),
+                anyBoolean(), anyDouble(), anyDouble(), any(), any()
+        )).thenReturn(List.of(
+                candidate(staffFarId, "Đội Xa", false, 2, 0, 0, 10.0),
+                candidate(staffNearId, "Đội Gần", false, 2, 99, 99, 9000.0)
+        ));
+
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime sameDeadline = now.plusHours(2);
+        Point nearPoint = GEOMETRY_FACTORY.createPoint(new Coordinate(106.7010, 10.7770)); // ~15m từ ticketPoint
+        Point farPoint = GEOMETRY_FACTORY.createPoint(new Coordinate(106.7500, 10.8200));  // ~7km từ ticketPoint
+
+        // Cả 2 Staff đều có: 1 ticket IN_PROGRESS (còn 2h) + 1 ticket hàng chờ (SLA 3h) -> tổng đều 5h
+        Ticket ipFar = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).location(nearPoint).build();
+        Ticket qFar = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.ASSIGNED).location(farPoint).build();
+
+        Ticket ipNear = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).location(farPoint).build();
+        Ticket qNear = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.ASSIGNED).location(nearPoint).build();
+
+        TicketStep sFarIp = TicketStep.builder().id(UUID.randomUUID()).ticket(ipFar).assignee(staffFar)
+                .status(AssignmentStatus.IN_PROGRESS).deadline(sameDeadline).step(Step.builder().duration(2).build()).build();
+        TicketStep sFarQ = TicketStep.builder().id(UUID.randomUUID()).ticket(qFar).assignee(staffFar)
+                .status(AssignmentStatus.ASSIGNED).queuedAt(now.minusMinutes(10)).step(Step.builder().duration(3).build()).build();
+
+        TicketStep sNearIp = TicketStep.builder().id(UUID.randomUUID()).ticket(ipNear).assignee(staffNear)
+                .status(AssignmentStatus.IN_PROGRESS).deadline(sameDeadline).step(Step.builder().duration(2).build()).build();
+        TicketStep sNearQ = TicketStep.builder().id(UUID.randomUUID()).ticket(qNear).assignee(staffNear)
+                .status(AssignmentStatus.ASSIGNED).queuedAt(now.minusMinutes(10)).step(Step.builder().duration(3).build()).build();
+
+        when(ticketStepRepository.findActiveStepsByAssigneeIds(anyCollection(), anyCollection(), anyCollection()))
+                .thenReturn(List.of(sFarIp, sFarQ, sNearIp, sNearQ));
+        when(userRepository.findByUserIdAndIsDeletedFalse(staffNearId)).thenReturn(Optional.of(staffNear));
+
+        Optional<User> result = smartDispatchService.selectBestStaff(wardDepartment, stepWithSpecialty, ticketPoint);
+
+        assertThat(result).contains(staffNear);
+    }
+
+    // ─── SOS Queue Wait Fallback (isLifeThreatening = true) ──────────────────
+
+    @Test
+    @DisplayName("recommendStaff_allBusySos_ranksBySosCountThenInProgressCountThenNearestInProgressLocation")
+    void recommendStaff_allBusySos_ranksBySosCountThenInProgressCountThenNearestInProgressLocation() {
+        UUID staffManySosId = UUID.randomUUID();
+        UUID staffManyIpId = UUID.randomUUID();
+        UUID staffFarIpId = UUID.randomUUID();
+        UUID staffBestId = UUID.randomUUID();
+
+        User staffManySos = User.builder().userId(staffManySosId).fullName("Đội 1 SOS").build();
+        User staffManyIp = User.builder().userId(staffManyIpId).fullName("Đội 2 IN_PROGRESS").build();
+        User staffFarIp = User.builder().userId(staffFarIpId).fullName("Đội 1 IN_PROGRESS Xa").build();
+        User staffBest = User.builder().userId(staffBestId).fullName("Đội 1 IN_PROGRESS Gần").build();
+
+        mockAuthenticatedEmail(adminUser.getEmail());
+        when(userRepository.findByEmailAndIsDeletedFalse(adminUser.getEmail())).thenReturn(Optional.of(adminUser));
+        when(departmentRepository.findByDepartmentIdAndIsDeletedFalse(wardDeptId)).thenReturn(Optional.of(wardDepartment));
+        when(stepRepository.findByStepIdAndIsDeletedFalse(stepId)).thenReturn(Optional.of(stepWithSpecialty));
+
+        when(userRepository.findSmartDispatchCandidates(
+                any(), anyBoolean(), any(), anyBoolean(), anyCollection(),
+                anyBoolean(), anyDouble(), anyDouble(), any(), any(), anyInt()
+        )).thenReturn(Collections.emptyList());
+
+        when(userRepository.findBusySmartDispatchCandidates(
+                any(), anyBoolean(), any(), anyBoolean(), anyCollection(),
+                anyBoolean(), anyDouble(), anyDouble(), any(), any()
+        )).thenReturn(List.of(
+                candidate(staffManySosId, "Đội 1 SOS", false, 1, 0, 0, 10.0),
+                candidate(staffManyIpId, "Đội 2 IN_PROGRESS", false, 2, 0, 0, 20.0),
+                candidate(staffFarIpId, "Đội 1 IN_PROGRESS Xa", false, 1, 0, 0, 30.0),
+                candidate(staffBestId, "Đội 1 IN_PROGRESS Gần", false, 1, 0, 0, 5000.0)
+        ));
+
+        LocalDateTime now = LocalDateTime.now();
+        Point veryNear = GEOMETRY_FACTORY.createPoint(new Coordinate(106.7010, 10.7770));
+        Point far = GEOMETRY_FACTORY.createPoint(new Coordinate(106.7600, 10.8300));
+
+        // staffManySos: 1 SOS trong hàng chờ + 1 normal IN_PROGRESS (rất gần nhưng có 1 SOS -> xếp cuối)
+        Ticket sosQueued = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.ASSIGNED).isLifeThreatening(true).location(veryNear).build();
+        Ticket normalNear = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).isLifeThreatening(false).location(veryNear).build();
+        TicketStep s1a = TicketStep.builder().id(UUID.randomUUID()).ticket(normalNear).assignee(staffManySos).status(AssignmentStatus.IN_PROGRESS).deadline(now.plusHours(1)).build();
+        TicketStep s1b = TicketStep.builder().id(UUID.randomUUID()).ticket(sosQueued).assignee(staffManySos).status(AssignmentStatus.ASSIGNED).queuedAt(now).build();
+
+        // staffManyIp: 0 SOS nhưng 2 ticket IN_PROGRESS (rất gần -> xếp #3)
+        Ticket ip2a = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).isLifeThreatening(false).location(veryNear).build();
+        Ticket ip2b = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).isLifeThreatening(false).location(veryNear).build();
+        TicketStep s2a = TicketStep.builder().id(UUID.randomUUID()).ticket(ip2a).assignee(staffManyIp).status(AssignmentStatus.IN_PROGRESS).deadline(now.plusHours(1)).build();
+        TicketStep s2b = TicketStep.builder().id(UUID.randomUUID()).ticket(ip2b).assignee(staffManyIp).status(AssignmentStatus.IN_PROGRESS).deadline(now.plusHours(1)).build();
+
+        // staffFarIp: 0 SOS, 1 ticket IN_PROGRESS ở xa -> xếp #2
+        Ticket ipFar = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).isLifeThreatening(false).location(far).build();
+        TicketStep s3 = TicketStep.builder().id(UUID.randomUUID()).ticket(ipFar).assignee(staffFarIp).status(AssignmentStatus.IN_PROGRESS).deadline(now.plusHours(1)).build();
+
+        // staffBest: 0 SOS, 1 ticket IN_PROGRESS ở rất gần -> xếp #1
+        Ticket ipBest = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.IN_PROGRESS).isLifeThreatening(false).location(veryNear).build();
+        TicketStep s4 = TicketStep.builder().id(UUID.randomUUID()).ticket(ipBest).assignee(staffBest).status(AssignmentStatus.IN_PROGRESS).deadline(now.plusHours(4)).build();
+
+        when(ticketStepRepository.findActiveStepsByAssigneeIds(anyCollection(), anyCollection(), anyCollection()))
+                .thenReturn(List.of(s1a, s1b, s2a, s2b, s3, s4));
+
+        SmartDispatchRecommendationResponse res = smartDispatchService.recommendStaff(
+                wardDeptId, stepId, 10.7769, 106.7009, null, 5, true
+        );
+
+        assertThat(res.isMatched()).isTrue();
+        assertThat(res.getIsLifeThreatening()).isTrue();
+        assertThat(res.getDispatchStrategy()).isEqualTo(SmartDispatchStrategy.SOS_QUEUE_WAIT_FALLBACK);
+        assertThat(res.getSelectedCandidate()).isNotNull();
+        assertThat(res.getSelectedCandidate().getUserId()).isEqualTo(staffBestId);
+        assertThat(res.getSelectedCandidate().getActiveSosTicketsCount()).isEqualTo(0);
+        assertThat(res.getSelectedCandidate().getInProgressTicketsCount()).isEqualTo(1);
+        assertThat(res.getSelectedCandidate().getReferenceTicketId()).isEqualTo(ipBest.getTicketId());
+        assertThat(res.getSelectedCandidate().getWillQueueOnAssign()).isTrue();
+        assertThat(res.getCandidates())
+                .extracting(SmartDispatchRecommendationResponse.SmartDispatchCandidateResponse::getUserId)
+                .containsExactly(staffBestId, staffFarIpId, staffManyIpId, staffManySosId);
+    }
+
+    @Test
+    @DisplayName("userRepositoryBusySmartDispatchQuery_filtersUnavailableWithActiveStepsOnly")
+    void userRepositoryBusySmartDispatchQuery_filtersUnavailableWithActiveStepsOnly() throws Exception {
+        Method method = UserRepository.class.getMethod(
+                "findBusySmartDispatchCandidates",
+                UUID.class, boolean.class, UUID.class,
+                boolean.class, Collection.class,
+                boolean.class, double.class, double.class,
+                LocalDateTime.class, LocalDateTime.class
+        );
+        Query query = method.getAnnotation(Query.class);
+
+        assertThat(query).isNotNull();
+        assertThat(query.nativeQuery()).isTrue();
+        assertThat(query.value())
+                .contains("up.is_available = false")
+                .contains("COALESCE(staff_load.active_steps_count, 0) > 0")
+                .contains("user_department")
+                .contains("staff_specialty");
     }
 }

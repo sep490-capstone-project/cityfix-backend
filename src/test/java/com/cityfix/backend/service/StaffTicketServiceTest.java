@@ -59,6 +59,8 @@ public class StaffTicketServiceTest {
     @Mock
     private TicketMapper ticketMapper;
     @Mock
+    private com.cityfix.backend.mapper.TicketStepMapper ticketStepMapper;
+    @Mock
     private TicketHistoryMapper ticketHistoryMapper;
     @Mock
     private EvidenceMapper evidenceMapper;
@@ -70,6 +72,10 @@ public class StaffTicketServiceTest {
     private NotificationService notificationService;
     @Mock
     private com.cityfix.backend.service.TicketWorkflowEngine ticketWorkflowEngine;
+    @Mock
+    private com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
+    @Mock
+    private com.cityfix.backend.service.StaffTicketQueueService staffTicketQueueService;
     @Mock
     private TicketStepSubStepRepository ticketStepSubStepRepository;
     @Mock
@@ -716,5 +722,106 @@ public class StaffTicketServiceTest {
                 .isEqualTo(ErrorCode.SUB_STEPS_INCOMPLETE);
 
         verify(ticketRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("startQueuedTicket_whenAtHeadOfQueue_transitionsToInProgressAndRecalculatesDeadline")
+    void startQueuedTicket_whenAtHeadOfQueue_transitionsToInProgressAndRecalculatesDeadline() {
+        setupSecurityContext();
+        setupActiveAssignment();
+        TicketStep step = ticket.getSteps().get(0);
+        step.setQueuedAt(LocalDateTime.now().minusMinutes(30));
+
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        when(staffTicketQueueService.arePrerequisitesMet(step)).thenReturn(true);
+        when(ticketRepository.save(any(Ticket.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any())).thenReturn(new TicketHistory());
+        when(ticketMapper.toTicketResponse(any(Ticket.class))).thenAnswer(inv -> {
+            Ticket t = inv.getArgument(0);
+            return TicketResponse.builder().id(t.getTicketId()).status(t.getStatus()).build();
+        });
+
+        TicketResponse response = staffTicketService.startQueuedTicket(ticketId, new UpdateStaffTicketStatusRequest("Bắt đầu xử lý"));
+
+        assertThat(response.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
+        assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
+        assertThat(step.getStatus()).isEqualTo(AssignmentStatus.IN_PROGRESS);
+        assertThat(step.getQueuedAt()).isNull();
+        assertThat(step.getStartedAt()).isNotNull();
+        verify(staffTicketQueueService).lockStaffQueue(staffUser.getUserId());
+        verify(staffTicketQueueService).validateTicketAtQueueHead(staffUser.getUserId(), ticketId);
+        verify(staffTicketQueueService).recalculateDeadlinesOnStepStart(eq(ticket), eq(List.of(step)), any(LocalDateTime.class));
+        verify(staffAvailabilitySyncService).markBusy(staffUser.getUserId());
+    }
+
+    @Test
+    @DisplayName("startQueuedTicket_whenNotAtQueueHead_throwsTicketNotAtQueueHead")
+    void startQueuedTicket_whenNotAtQueueHead_throwsTicketNotAtQueueHead() {
+        setupSecurityContext();
+        setupActiveAssignment();
+        TicketStep step = ticket.getSteps().get(0);
+
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        when(staffTicketQueueService.arePrerequisitesMet(step)).thenReturn(true);
+        doThrow(new AppException(ErrorCode.TICKET_NOT_AT_QUEUE_HEAD))
+                .when(staffTicketQueueService).validateTicketAtQueueHead(staffUser.getUserId(), ticketId);
+
+        assertThatThrownBy(() -> staffTicketService.startQueuedTicket(ticketId, null))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.TICKET_NOT_AT_QUEUE_HEAD);
+
+        verify(ticketStepRepository, never()).save(any());
+        verify(ticketRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("updateTicketStatus_legacyEndpointWhenNotAtQueueHead_throwsTicketNotAtQueueHead")
+    void updateTicketStatus_legacyEndpointWhenNotAtQueueHead_throwsTicketNotAtQueueHead() {
+        setupSecurityContext();
+        setupActiveAssignment();
+
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        doThrow(new AppException(ErrorCode.TICKET_NOT_AT_QUEUE_HEAD))
+                .when(staffTicketQueueService).validateTicketAtQueueHead(staffUser.getUserId(), ticketId);
+
+        assertThatThrownBy(() -> staffTicketService.updateTicketStatus(ticketId, TicketStatus.IN_PROGRESS, null))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.TICKET_NOT_AT_QUEUE_HEAD);
+
+        verify(ticketRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("getMyQueuedTickets_returnsPriorityFifoListWithQueuePositionAndCanStart")
+    void getMyQueuedTickets_returnsPriorityFifoListWithQueuePositionAndCanStart() {
+        setupSecurityContext();
+        Ticket sosTicket = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.ASSIGNED).isLifeThreatening(true).build();
+        Ticket normalTicket = Ticket.builder().ticketId(UUID.randomUUID()).status(TicketStatus.ASSIGNED).isLifeThreatening(false).build();
+        TicketStep sosStep = TicketStep.builder().id(UUID.randomUUID()).ticket(sosTicket).assignee(staffUser).status(AssignmentStatus.ASSIGNED).build();
+        TicketStep normalStep = TicketStep.builder().id(UUID.randomUUID()).ticket(normalTicket).assignee(staffUser).status(AssignmentStatus.ASSIGNED).build();
+
+        LocalDateTime now = LocalDateTime.now();
+        when(staffTicketQueueService.getOrderedQueueEntries(staffUser.getUserId())).thenReturn(List.of(
+                StaffTicketQueueService.QueuedTicketEntry.builder()
+                        .queuePosition(1).canStart(true).isLifeThreatening(true).queuedAt(now)
+                        .ticket(sosTicket).readySteps(List.of(sosStep)).build(),
+                StaffTicketQueueService.QueuedTicketEntry.builder()
+                        .queuePosition(2).canStart(false).isLifeThreatening(false).queuedAt(now.minusMinutes(5))
+                        .ticket(normalTicket).readySteps(List.of(normalStep)).build()
+        ));
+        when(ticketMapper.toTicketResponse(sosTicket)).thenReturn(TicketResponse.builder().id(sosTicket.getTicketId()).build());
+        when(ticketMapper.toTicketResponse(normalTicket)).thenReturn(TicketResponse.builder().id(normalTicket.getTicketId()).build());
+
+        var result = staffTicketService.getMyQueuedTickets();
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).getQueuePosition()).isEqualTo(1);
+        assertThat(result.get(0).isCanStart()).isTrue();
+        assertThat(result.get(0).isLifeThreatening()).isTrue();
+        assertThat(result.get(1).getQueuePosition()).isEqualTo(2);
+        assertThat(result.get(1).isCanStart()).isFalse();
+        assertThat(result.get(1).isLifeThreatening()).isFalse();
     }
 }

@@ -92,6 +92,7 @@ public class TicketServiceImpl implements TicketService {
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
     private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
+    private final com.cityfix.backend.service.StaffTicketQueueService staffTicketQueueService;
     private final com.cityfix.backend.service.TicketWorkflowEngine ticketWorkflowEngine;
 
     private static final List<String> ALLOWED_IMAGE_MIME_TYPES = List.of(
@@ -350,7 +351,7 @@ public class TicketServiceImpl implements TicketService {
         }
 
         TicketHistory history = ticketHistoryMapper.toTicketHistory(
-                ticket, user, ActionType.ROUTED, null, initialStatus, historyNote
+                ticket, user, ActionType.ROUTED, null, ticket.getStatus(), historyNote
         );
         ticketHistoryRepository.save(history);
 
@@ -776,6 +777,10 @@ public class TicketServiceImpl implements TicketService {
                         currentUser.getUserId(), targetStatuses, unsortedPageable
                 );
 
+        Map<UUID, Integer> queuePositionByStepId = staffTicketQueueService != null
+                ? staffTicketQueueService.getQueuePositionByStepId(currentUser.getUserId())
+                : Collections.emptyMap();
+
         return ticketsPage.map(ticket -> {
             TicketResponse response = ticketMapper.toTicketResponse(ticket);
             if (response != null) {
@@ -788,7 +793,15 @@ public class TicketServiceImpl implements TicketService {
                                 .thenComparing(TicketStep::getCreatedAt, Comparator.nullsLast(Comparator.naturalOrder()))
                                 .thenComparing(TicketStep::getId, Comparator.nullsLast(Comparator.naturalOrder())))
                         .toList();
-                response.setSteps(ticketStepMapper.toTicketStepResponseList(staffSteps));
+                List<TicketStepResponse> stepResponses = ticketStepMapper.toTicketStepResponseList(staffSteps);
+                if (stepResponses != null && !queuePositionByStepId.isEmpty()) {
+                    for (TicketStepResponse sr : stepResponses) {
+                        if (sr != null && sr.getId() != null) {
+                            sr.setQueuePosition(queuePositionByStepId.get(sr.getId()));
+                        }
+                    }
+                }
+                response.setSteps(stepResponses);
             }
             return response;
         });
@@ -853,6 +866,12 @@ public class TicketServiceImpl implements TicketService {
         UUID previousAssigneeId = stepToAssign.getAssignee() != null ? stepToAssign.getAssignee().getUserId() : null;
         stepToAssign.setAssignee(assignee);
         stepToAssign.setStatus(AssignmentStatus.ASSIGNED);
+        stepToAssign.setStartedAt(null);
+        if (staffTicketQueueService != null && staffTicketQueueService.arePrerequisitesMet(stepToAssign)) {
+            stepToAssign.setQueuedAt(staffTicketQueueService.nextQueueTimestamp(assignee.getUserId(), LocalDateTime.now()));
+        } else {
+            stepToAssign.setQueuedAt(null);
+        }
         ticketStepRepository.save(stepToAssign);
         syncStaffAvailabilityOnAssignment(previousAssigneeId, assignee, AssignmentStatus.ASSIGNED);
 
