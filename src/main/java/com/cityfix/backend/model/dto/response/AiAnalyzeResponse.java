@@ -34,4 +34,9 @@ public class AiAnalyzeResponse {
     private Double baseScore;
     private Double finalPriorityScore;
     private String priorityReasoning;
+
+    // Ngữ cảnh khu vực hành chính & phân cấp quản lý (PostGIS) khi request có tọa độ GPS
+    private String resolvedProvince;
+    private String resolvedWard;
+    private List<JurisdictionResolutionResponse> matchedJurisdictions;
 }

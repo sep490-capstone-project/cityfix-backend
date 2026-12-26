@@ -46,17 +46,17 @@ class SmartDispatchControllerTest {
                 .candidates(List.of())
                 .build();
 
-        when(smartDispatchService.recommendStaff(deptId, stepId, 10.7769, 106.7009, List.of(excludedId), 3))
+        when(smartDispatchService.recommendStaff(deptId, stepId, 10.7769, 106.7009, List.of(excludedId), 3, false))
                 .thenReturn(expected);
 
         ResponseEntity<BaseResponse<SmartDispatchRecommendationResponse>> response = controller.recommendStaff(
-                deptId, stepId, 10.7769, 106.7009, List.of(excludedId), 3
+                deptId, stepId, 10.7769, 106.7009, List.of(excludedId), 3, false
         );
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().isSuccess()).isTrue();
         assertThat(response.getBody().getData()).isEqualTo(expected);
-        verify(smartDispatchService).recommendStaff(deptId, stepId, 10.7769, 106.7009, List.of(excludedId), 3);
+        verify(smartDispatchService).recommendStaff(deptId, stepId, 10.7769, 106.7009, List.of(excludedId), 3, false);
     }
 }

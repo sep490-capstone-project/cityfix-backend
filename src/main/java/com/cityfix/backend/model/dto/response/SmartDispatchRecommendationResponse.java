@@ -26,6 +26,7 @@ public class SmartDispatchRecommendationResponse {
     private String requiredSpecialtyName;
 
     private String workloadMonth;
+    private Boolean isLifeThreatening;
     private SmartDispatchStrategy dispatchStrategy;
     private boolean matched;
 
@@ -48,5 +49,14 @@ public class SmartDispatchRecommendationResponse {
         private Double lastLoginLatitude;
         private Double lastLoginLongitude;
         private Double distanceMeters;
+        private Integer inProgressTicketsCount;
+        private Integer queuedTicketsCount;
+        private Integer activeSosTicketsCount;
+        private Long estimatedInProgressRemainingMinutes;
+        private Long estimatedQueuedMinutes;
+        private Long estimatedTotalWaitMinutes;
+        private Double referenceTicketDistanceMeters;
+        private UUID referenceTicketId;
+        private Boolean willQueueOnAssign;
     }
 }

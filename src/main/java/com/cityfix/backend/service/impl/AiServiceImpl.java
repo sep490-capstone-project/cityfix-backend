@@ -4,17 +4,22 @@ import com.cityfix.backend.exception.AppException;
 import com.cityfix.backend.exception.ErrorCode;
 import com.cityfix.backend.model.dto.request.AiAnalyzeRequest;
 import com.cityfix.backend.model.dto.response.AiAnalyzeResponse;
+import com.cityfix.backend.model.dto.response.JurisdictionResolutionResponse;
+import com.cityfix.backend.model.dto.response.LocationBoundary;
 import com.cityfix.backend.model.entity.Category;
 import com.cityfix.backend.model.entity.SubCategory;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.model.enums.Priority;
 import com.cityfix.backend.repository.CategoryRepository;
 import com.cityfix.backend.repository.SubCategoryRepository;
 import com.cityfix.backend.service.AiService;
+import com.cityfix.backend.service.JurisdictionResolutionService;
+import com.cityfix.backend.service.LocationService;
 import com.cityfix.backend.util.AiPriorityCalculator;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -32,7 +37,6 @@ import java.util.concurrent.CompletableFuture;
 
 @Service
 @Slf4j
-@RequiredArgsConstructor
 public class AiServiceImpl implements AiService {
 
     public static final int MAX_MEDIA_COUNT = 7;
@@ -51,6 +55,25 @@ public class AiServiceImpl implements AiService {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final CategoryRepository categoryRepository;
     private final SubCategoryRepository subCategoryRepository;
+    private final LocationService locationService;
+    private final JurisdictionResolutionService jurisdictionResolutionService;
+
+    @Autowired
+    public AiServiceImpl(
+            CategoryRepository categoryRepository,
+            SubCategoryRepository subCategoryRepository,
+            LocationService locationService,
+            JurisdictionResolutionService jurisdictionResolutionService
+    ) {
+        this.categoryRepository = categoryRepository;
+        this.subCategoryRepository = subCategoryRepository;
+        this.locationService = locationService;
+        this.jurisdictionResolutionService = jurisdictionResolutionService;
+    }
+
+    AiServiceImpl(CategoryRepository categoryRepository, SubCategoryRepository subCategoryRepository) {
+        this(categoryRepository, subCategoryRepository, null, null);
+    }
 
     record MediaData(String mimeType, String base64) {}
 
@@ -78,6 +101,8 @@ public class AiServiceImpl implements AiService {
                 throw new AppException(ErrorCode.INVALID_REQUEST, "Ít nhất một Media URL là bắt buộc");
             }
 
+            boolean hasCoordinates = validateAndCheckCoordinates(request.getLatitude(), request.getLongitude());
+
             // Giới hạn tối đa 7 ảnh/video (đồng bộ với giới hạn upload tối đa 7 tệp của hệ thống)
             if (urls.size() > MAX_MEDIA_COUNT) {
                 log.info("Giới hạn số lượng tệp media phân tích từ {} xuống {} tệp đầu tiên", urls.size(), MAX_MEDIA_COUNT);
@@ -99,17 +124,63 @@ public class AiServiceImpl implements AiService {
             }
             log.info("Đã tải thành công {}/{} tệp media để gửi tới Gemini", downloadedMediaList.size(), urls.size());
 
-            // 2. Lấy danh sách Categories và SubCategories từ Database & đảm bảo luôn có SubCategory 'Khác'
+            // 2. Lấy danh sách Categories, SubCategories và thông tin khu vực/phân cấp quản lý (nếu có GPS) từ Database
             List<Category> categories = new ArrayList<>(categoryRepository.findAllByIsDeletedFalse());
             List<SubCategory> subCategories = new ArrayList<>(subCategoryRepository.findByIsActiveTrueAndIsDeletedFalse());
             SubCategory otherSubCategory = resolveOrCreateOtherSubCategory(categories, subCategories);
 
-            String categoriesStr = buildCategoriesReferenceString(categories, subCategories);
+            LocationBoundary locationBoundary = null;
+            List<JurisdictionResolutionResponse> matchedJurisdictions = Collections.emptyList();
+            Map<UUID, JurisdictionResolutionResponse> jurisdictionByCategoryId = new LinkedHashMap<>();
+
+            if (hasCoordinates) {
+                double lat = request.getLatitude();
+                double lng = request.getLongitude();
+                if (locationService != null) {
+                    try {
+                        locationBoundary = locationService.getBoundaryFromCoordinates(lat, lng);
+                    } catch (Exception ex) {
+                        log.warn("Không thể tra cứu địa giới hành chính cho ({}, {}): {}", lat, lng, ex.getMessage());
+                    }
+                }
+                if (jurisdictionResolutionService != null) {
+                    try {
+                        List<JurisdictionResolutionResponse> resolved =
+                                jurisdictionResolutionService.resolveAllJurisdictions(lat, lng);
+                        if (resolved != null && !resolved.isEmpty()) {
+                            matchedJurisdictions = resolved;
+                            for (JurisdictionResolutionResponse j : resolved) {
+                                if (j != null && j.getCategoryId() != null) {
+                                    jurisdictionByCategoryId.putIfAbsent(j.getCategoryId(), j);
+                                }
+                            }
+                        }
+                    } catch (Exception ex) {
+                        log.warn("Không thể tra cứu phân vùng quản lý PostGIS cho ({}, {}): {}", lat, lng, ex.getMessage());
+                    }
+                }
+            }
+
+            String locationContextStr = hasCoordinates
+                    ? buildLocationContextSection(request.getLatitude(), request.getLongitude(), locationBoundary, matchedJurisdictions)
+                    : "";
+            String locationClassificationRule = hasCoordinates
+                    ? "   - QUY TẮC PHÂN LOẠI THEO KHU VỰC & PHÂN CẤP QUẢN LÝ (BẮT BUỘC KHI CÓ TỌA ĐỘ GPS):\n"
+                    + "       + Sau khi nhận diện loại sự cố thực tế từ hình ảnh/video, BẮT BUỘC đối chiếu với mục 'THÔNG TIN KHU VỰC & PHÂN CẤP QUẢN LÝ TỪ DATABASE' và thuộc tính 'Phân cấp tại tọa độ hiện trường' / 'Cấp quản lý mặc định' của từng Category và SubCategory.\n"
+                    + "       + Nếu trong danh mục tham chiếu có NHIỀU Category hoặc SubCategory cho cùng một loại sự cố nhưng phân tách theo cấp quản lý (ví dụ: 'Cây xanh cấp Phường' [WARD] và 'Cây xanh cấp Thành phố' [CITY], hoặc hạ tầng cấp Phường vs cấp Thành phố):\n"
+                    + "           * Nếu tọa độ hiện trường KHỚP vùng/tuyến cấp CITY (hoặc THIRD_PARTY) trong bảng phân vùng quản lý cho loại sự cố đó -> BẮT BUỘC chọn SubCategory thuộc nhóm/cấp CITY (hoặc THIRD_PARTY) tương ứng, TUYỆT ĐỐI KHÔNG chọn bản cấp WARD.\n"
+                    + "           * Nếu tọa độ hiện trường KHÔNG khớp vùng/tuyến cấp CITY nào (hoặc khớp vùng WARD) -> BẮT BUỘC chọn SubCategory thuộc nhóm/cấp WARD tương ứng, TUYỆT ĐỐI KHÔNG chọn bản cấp CITY.\n"
+                    + "       + Nếu trong Database chỉ có 1 Category/SubCategory duy nhất cho loại sự cố đó (không phân tách theo cấp Phường/Thành phố) -> vẫn chọn SubCategory đó bình thường khi độ tương đồng >= 70%.\n"
+                    : "";
+
+            String categoriesStr = buildCategoriesReferenceString(
+                    categories, subCategories, hasCoordinates, jurisdictionByCategoryId
+            );
             String otherSubCatIdStr = (otherSubCategory != null && otherSubCategory.getSubCategoryId() != null)
                     ? otherSubCategory.getSubCategoryId().toString()
                     : OTHER_SUBCATEGORY_NAME;
 
-            // 3. Xây dựng Prompt phân tích đa ảnh/video (tối đa 7 tệp), nhận diện đa SubCategory theo ngưỡng 70% và chấm điểm chuẩn hóa 4 dải
+            // 3. Xây dựng Prompt phân tích đa ảnh/video (tối đa 7 tệp), nhận diện đa SubCategory theo ngưỡng 70% + đối chiếu vị trí GPS & phân cấp DB
             String prompt = "Bạn là chuyên gia thẩm định hiện trường và đánh giá rủi ro cơ sở hạ tầng đô thị cho hệ thống CityFix.\n"
                     + "Nhiệm vụ của bạn là rà soát khách quan, toàn diện TẤT CẢ các hình ảnh/video được cung cấp (có thể gồm tối đa " + MAX_MEDIA_COUNT + " tệp với nhiều góc chụp cận cảnh, toàn cảnh hoặc ghi nhận nhiều sự cố khác nhau tại cùng hiện trường) để:\n"
                     + "1. KIỂM TRA TÍNH HỢP LỆ:\n"
@@ -121,6 +192,7 @@ public class AiServiceImpl implements AiService {
                     + "       + NẾU CÓ ÍT NHẤT 1 SỰ CỐ KHỚP ĐẶC ĐIỂM >= 70%: Chọn TẤT CẢ các mã UUID của những SubCategory cụ thể đạt độ tương đồng >= 70% đang xuất hiện rõ ràng trong (các) ảnh/video (có thể 1 hoặc nhiều mã UUID, không trùng lặp). Trả về 'confidenceScore' >= 70.0 phản ánh mức độ tương đồng đại diện/trung bình của các SubCategory cụ thể đã chọn (tuyệt đối không để chi tiết phụ kém rõ kéo điểm chung xuống dưới 70.0 khi đã có sự cố khớp rõ >= 70%).\n"
                     + "       + NẾU KHÔNG CÓ SỰ CỐ NÀO KHỚP ĐẶC ĐIỂM >= 70% (tất cả đều < 70%): Tức là đây VẪN LÀ sự cố hạ tầng/môi trường đô thị hợp lệ ('isValidIssue' = true), nhưng các đặc điểm trong ảnh/video giống dưới 70% so với tất cả các SubCategory cụ thể hiện có trong Database (hoặc là loại sự cố đô thị mới/khác chưa được mô tả trong danh sách cụ thể), bạn BẮT BUỘC phải chọn duy nhất mã UUID của SubCategory 'Khác' (ID: " + otherSubCatIdStr + ") và trả về 'confidenceScore' đúng bằng phần trăm tương đồng thực tế cao nhất so với các danh mục cụ thể (nhỏ hơn 70.0, ví dụ: 35.0, 50.0, 65.0).\n"
                     + "   - TUYỆT ĐỐI KHÔNG gán ép sự cố vào một SubCategory cụ thể khi đặc điểm thực tế giống dưới 70%.\n"
+                    + locationClassificationRule
                     + "   - QUY TẮC ĐA SỰ CỐ (QUAN TRỌNG):\n"
                     + "       + Khi hiện trường (trong cùng 1 ảnh/video hoặc trải đều trên nhiều ảnh/video) có từ 2 sự cố rõ ràng trở lên — dù thuộc cùng một nhóm hay khác nhóm (VD: ổ gà/sụt lún mặt đường + rác thải ứ đọng; ngập úng diện rộng + nắp cống hư hỏng; cây ngã đổ + gãy trụ đèn/đứt dây điện; vỡ ống nước + sụt lún mặt đường) — PHẢI liệt kê ĐẦY ĐỦ mã UUID của tất cả các SubCategory cụ thể đạt ngưỡng >= 70%, KHÔNG bỏ sót sự cố thứ 2 trở đi.\n"
                     + "       + Chỉ KHÔNG gán dư các hệ quả phụ quá nhỏ nhặt hoặc trùng nghĩa (VD: ổ gà nhỏ có đọng ít nước mưa thì CHỈ chọn danh mục ổ gà/hư hỏng mặt đường, KHÔNG chọn thêm 'Ngập úng' trừ khi mặt đường xung quanh bị ngập).\n"
@@ -160,6 +232,7 @@ public class AiServiceImpl implements AiService {
                     + "   - 'confidenceScore': Số thực từ 0.0 đến 100.0 thể hiện phần trăm (%) độ tương đồng của (các) SubCategory cụ thể đã chọn (>= 70.0 nếu đã chọn ít nhất 1 SubCategory cụ thể; chỉ < 70.0 khi không khớp SubCategory cụ thể nào và 'subCategoryIds' chỉ chứa UUID của SubCategory 'Khác').\n"
                     + "   - 'description': Mô tả khách quan, chi tiết hiện trạng sự cố bằng TIẾNG VIỆT.\n"
                     + "   - 'priorityReasoning': Giải thích ngắn gọn, tự nhiên bằng TIẾNG VIỆT, ghi thẳng các lý do và căn cứ thị giác thực tế (mức độ hư hại, phạm vi ảnh hưởng giao thông/cộng đồng, nguy cơ gây tai nạn, bối cảnh xung quanh) dẫn tới mức độ ưu tiên. TUYỆT ĐỐI KHÔNG ghi ký hiệu hay tên biến điểm số (như S, I, U, C, severityScore, impact, urgency, context) và KHÔNG ghi điểm số dạng 'S=9', 'I=8', '8.5/10' hay 'điểm 9' trong trường này.\n"
+                    + locationContextStr
                     + "Danh mục SubCategory tham chiếu:\n" + categoriesStr;
 
             // 4. Chuẩn bị payload gửi Gemini (bao gồm nhiều visual parts + 1 text part)
@@ -244,6 +317,7 @@ public class AiServiceImpl implements AiService {
             if (Boolean.FALSE.equals(aiResponse.getIsValidIssue())) {
                 aiResponse.setSubCategoryIds(Collections.emptyList());
                 aiResponse.setSubCategoryNames(Collections.emptyList());
+                attachLocationMetadata(aiResponse, hasCoordinates, locationBoundary, matchedJurisdictions);
                 return aiResponse;
             }
 
@@ -342,6 +416,7 @@ public class AiServiceImpl implements AiService {
             aiResponse.setImpact(I);
             aiResponse.setUrgency(U);
             aiResponse.setContext(C);
+            attachLocationMetadata(aiResponse, hasCoordinates, locationBoundary, matchedJurisdictions);
 
             log.info("AI Analysis completed: SubCategories={}, BaseScore={}, S={}, I={}, U={}, C={} -> FinalScore={} ({})",
                     validSubCatNames, baseScore, S, I, U, C, finalScore, finalPriority);
@@ -418,6 +493,17 @@ public class AiServiceImpl implements AiService {
     }
 
     String buildCategoriesReferenceString(List<Category> categories, List<SubCategory> subCategories) {
+        return buildCategoriesReferenceString(categories, subCategories, false, Collections.emptyMap());
+    }
+
+    String buildCategoriesReferenceString(
+            List<Category> categories,
+            List<SubCategory> subCategories,
+            boolean hasCoordinates,
+            Map<UUID, JurisdictionResolutionResponse> jurisdictionByCategoryId
+    ) {
+        Map<UUID, JurisdictionResolutionResponse> safeJurisdictionMap =
+                jurisdictionByCategoryId != null ? jurisdictionByCategoryId : Collections.emptyMap();
         StringBuilder categoriesStr = new StringBuilder();
         for (Category c : categories) {
             if (c == null) continue;
@@ -432,11 +518,40 @@ public class AiServiceImpl implements AiService {
             if (c.getDescription() != null && !c.getDescription().isBlank()) {
                 categoriesStr.append(" (Mô tả nhóm: ").append(c.getDescription().trim()).append(")");
             }
+            if (hasCoordinates) {
+                JurisdictionResolutionResponse jMatch = c.getCategoryId() != null
+                        ? safeJurisdictionMap.get(c.getCategoryId())
+                        : null;
+                if (jMatch != null && jMatch.isMatched()) {
+                    ManagementLevel level = jMatch.getResolvedManagementLevel() != null
+                            ? jMatch.getResolvedManagementLevel()
+                            : ManagementLevel.WARD;
+                    categoriesStr.append(" [Phân cấp tại tọa độ hiện trường từ DB: ")
+                            .append(level.name())
+                            .append(" (").append(describeManagementLevel(level)).append(")")
+                            .append(" — khớp vùng/tuyến '").append(jMatch.getZoneName()).append("'");
+                    if (jMatch.getZoneType() != null) {
+                        categoriesStr.append(" (").append(jMatch.getZoneType().name()).append(")");
+                    }
+                    categoriesStr.append("]");
+                } else {
+                    boolean allThirdParty = childSubs.stream()
+                            .allMatch(sc -> sc.getDefaultLevel() == ManagementLevel.THIRD_PARTY);
+                    if (allThirdParty) {
+                        categoriesStr.append(" [Phân cấp tại tọa độ hiện trường từ DB: THIRD_PARTY (Đơn vị bên thứ ba mặc định)]");
+                    } else {
+                        categoriesStr.append(" [Phân cấp tại tọa độ hiện trường từ DB: WARD (Cấp Phường mặc định — không nằm trong vùng/tuyến phân cấp đặc thù)]");
+                    }
+                }
+            }
             categoriesStr.append("\nDanh mục sự cố chi tiết (SubCategories):\n");
             for (SubCategory sc : childSubs) {
                 Priority scPriority = sc.getPriority() != null ? sc.getPriority() : Priority.LOW;
+                ManagementLevel scLevel = sc.getDefaultLevel() != null ? sc.getDefaultLevel() : ManagementLevel.WARD;
                 categoriesStr.append(" - Tên: ").append(sc.getName())
                         .append(" (ID: ").append(sc.getSubCategoryId())
+                        .append(", Cấp quản lý mặc định: ").append(scLevel.name())
+                        .append(" - ").append(describeManagementLevel(scLevel))
                         .append(", Priority mặc định: ").append(scPriority.name());
                 if (sc.getDescription() != null && !sc.getDescription().isBlank()) {
                     categoriesStr.append(", Đặc điểm nhận diện: ").append(sc.getDescription().trim());
@@ -445,6 +560,102 @@ public class AiServiceImpl implements AiService {
             }
         }
         return categoriesStr.toString();
+    }
+
+    private String buildLocationContextSection(
+            double latitude,
+            double longitude,
+            LocationBoundary boundary,
+            List<JurisdictionResolutionResponse> matchedJurisdictions
+    ) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("THÔNG TIN KHU VỰC & PHÂN CẤP QUẢN LÝ TỪ DATABASE TẠI TỌA ĐỘ HIỆN TRƯỜNG:\n");
+        sb.append("- Tọa độ GPS: latitude=").append(latitude).append(", longitude=").append(longitude).append("\n");
+        if (boundary != null && ((boundary.getWard() != null && !boundary.getWard().isBlank())
+                || (boundary.getProvince() != null && !boundary.getProvince().isBlank()))) {
+            sb.append("- Khu vực hành chính (bảng administrative_boundary): ");
+            if (boundary.getWard() != null && !boundary.getWard().isBlank()) {
+                sb.append("Phường/Xã = ").append(boundary.getWard().trim());
+            }
+            if (boundary.getProvince() != null && !boundary.getProvince().isBlank()) {
+                if (boundary.getWard() != null && !boundary.getWard().isBlank()) {
+                    sb.append(", ");
+                }
+                sb.append("Tỉnh/Thành phố = ").append(boundary.getProvince().trim());
+            }
+            sb.append("\n");
+        } else {
+            sb.append("- Khu vực hành chính (bảng administrative_boundary): Không xác định được ranh giới phường/tỉnh\n");
+        }
+
+        if (matchedJurisdictions != null && !matchedJurisdictions.isEmpty()) {
+            sb.append("- Các vùng/tuyến phân cấp quản lý KHỚP tại tọa độ này (bảng jurisdiction_zone & zone_category_jurisdiction):\n");
+            for (JurisdictionResolutionResponse j : matchedJurisdictions) {
+                if (j == null) continue;
+                ManagementLevel level = j.getResolvedManagementLevel() != null
+                        ? j.getResolvedManagementLevel()
+                        : ManagementLevel.WARD;
+                sb.append("  * Nhóm sự cố '").append(j.getCategoryName())
+                        .append("' (Category ID: ").append(j.getCategoryId())
+                        .append(") -> Cấp quản lý: ").append(level.name())
+                        .append(" (").append(describeManagementLevel(level)).append(")")
+                        .append(" | Vùng/tuyến: '").append(j.getZoneName()).append("'");
+                if (j.getZoneCode() != null && !j.getZoneCode().isBlank()) {
+                    sb.append(" [Mã: ").append(j.getZoneCode());
+                    if (j.getZoneType() != null) {
+                        sb.append(", Loại: ").append(j.getZoneType().name());
+                    }
+                    sb.append("]");
+                }
+                sb.append("\n");
+            }
+            sb.append("- Với các nhóm sự cố KHÔNG có trong danh sách khớp ở trên: mặc định tại tọa độ này thuộc cấp quản lý WARD (Cấp Phường), trừ nhóm vốn thuộc THIRD_PARTY.\n");
+        } else {
+            sb.append("- Các vùng/tuyến phân cấp quản lý (bảng jurisdiction_zone & zone_category_jurisdiction): KHÔNG nằm trong vùng/tuyến đặc thù cấp Thành phố nào -> Mặc định tại tọa độ này thuộc cấp quản lý WARD (Cấp Phường), trừ sự cố vốn thuộc THIRD_PARTY.\n");
+        }
+        return sb.toString();
+    }
+
+    private void attachLocationMetadata(
+            AiAnalyzeResponse response,
+            boolean hasCoordinates,
+            LocationBoundary boundary,
+            List<JurisdictionResolutionResponse> matchedJurisdictions
+    ) {
+        if (response == null || !hasCoordinates) {
+            return;
+        }
+        if (boundary != null) {
+            response.setResolvedProvince(boundary.getProvince());
+            response.setResolvedWard(boundary.getWard());
+        }
+        response.setMatchedJurisdictions(matchedJurisdictions != null ? matchedJurisdictions : Collections.emptyList());
+    }
+
+    private boolean validateAndCheckCoordinates(Double latitude, Double longitude) {
+        if (latitude == null && longitude == null) {
+            return false;
+        }
+        if (latitude == null || longitude == null) {
+            throw new AppException(ErrorCode.INVALID_REQUEST, "Phải truyền đồng thời cả latitude và longitude");
+        }
+        if (!Double.isFinite(latitude) || !Double.isFinite(longitude)
+                || latitude < -90.0 || latitude > 90.0
+                || longitude < -180.0 || longitude > 180.0) {
+            throw new AppException(ErrorCode.INVALID_REQUEST, "Tọa độ không hợp lệ (latitude trong [-90, 90], longitude trong [-180, 180])");
+        }
+        return true;
+    }
+
+    private String describeManagementLevel(ManagementLevel level) {
+        if (level == null) {
+            return "Cấp Phường";
+        }
+        return switch (level) {
+            case WARD -> "Cấp Phường";
+            case CITY -> "Cấp Thành phố";
+            case THIRD_PARTY -> "Đơn vị bên thứ ba";
+        };
     }
 
     private void ensureCategoryInList(List<Category> categories, Category category) {

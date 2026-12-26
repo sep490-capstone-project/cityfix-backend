@@ -26,6 +26,8 @@ public class TicketStepResponse {
     private Integer stepNumber;
     private java.util.List<UUID> dependsOnStepIds;
     private LocalDateTime startedAt;
+    private LocalDateTime queuedAt;
+    private Integer queuePosition;
     private LocalDateTime completedAt;
     private LocalDateTime deadline;
     private String notes;

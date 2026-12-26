@@ -75,6 +75,7 @@ public class TicketStepServiceImpl implements TicketStepService {
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
     private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
+    private final com.cityfix.backend.service.StaffTicketQueueService staffTicketQueueService;
     private final TicketStepSubStepRepository ticketStepSubStepRepository;
     private final UserDepartmentRepository userDepartmentRepository;
     private final StepRepository stepRepository;
@@ -664,7 +665,15 @@ public class TicketStepServiceImpl implements TicketStepService {
         }
 
         validateStepPrerequisites(step);
-        validateStepNotOverdue(step);
+
+        if (status == AssignmentStatus.IN_PROGRESS) {
+            if (staffTicketQueueService != null && currentUser.getUserId() != null) {
+                staffTicketQueueService.lockStaffQueue(currentUser.getUserId());
+                staffTicketQueueService.validateStepAtQueueHead(currentUser.getUserId(), step);
+            }
+        } else {
+            validateStepNotOverdue(step);
+        }
 
         if (status == AssignmentStatus.RESOLVED) {
             if (ticketStepSubStepRepository != null
@@ -683,8 +692,10 @@ public class TicketStepServiceImpl implements TicketStepService {
         step.setUpdatedAt(now);
 
         if (status == AssignmentStatus.IN_PROGRESS) {
-            if (step.getStartedAt() == null) {
-                step.setStartedAt(now);
+            step.setStartedAt(now);
+            step.setQueuedAt(null);
+            if (staffTicketQueueService != null) {
+                staffTicketQueueService.recalculateDeadlinesOnStepStart(step.getTicket(), List.of(step), now);
             }
         } else if (status == AssignmentStatus.COMPLETED
                 || status == AssignmentStatus.RESOLVED

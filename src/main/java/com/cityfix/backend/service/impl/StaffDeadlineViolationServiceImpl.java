@@ -228,7 +228,7 @@ public class StaffDeadlineViolationServiceImpl implements StaffDeadlineViolation
             if (ticket.getStatus() != null && EXCLUDED_TICKET_STATUSES.contains(ticket.getStatus())) {
                 return false;
             }
-            if (status == AssignmentStatus.ASSIGNED && !arePrerequisitesResolved(step)) {
+            if (status == AssignmentStatus.ASSIGNED && (step.getQueuedAt() != null || !arePrerequisitesResolved(step))) {
                 return false;
             }
         }

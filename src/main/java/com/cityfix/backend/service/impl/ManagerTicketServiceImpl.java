@@ -67,6 +67,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
     private final ManagerDepartmentAccessValidator managerDepartmentAccessValidator;
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
     private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
+    private final com.cityfix.backend.service.StaffTicketQueueService staffTicketQueueService;
     private final TicketStepSubStepRepository ticketStepSubStepRepository;
     private final StepAcceptanceSubmissionRepository stepAcceptanceSubmissionRepository;
 
@@ -576,12 +577,13 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
 
         updateTicketSubCategories(ticket, subCategories);
 
-        // Xử lý Hibernate Collection: Ticket_Step (Quy trình 2 pha & kích hoạt Anchor Steps)
-        List<TicketStep> anchorSteps = updateTicketSteps(ticket, request.getSteps(), stepMap, assigneeMap);
+        // Xử lý Hibernate Collection: Ticket_Step (Quy trình 2 pha & kích hoạt/đưa vào hàng chờ Anchor Steps)
+        List<TicketStep> startedAnchorSteps = updateTicketSteps(ticket, request.getSteps(), stepMap, assigneeMap);
 
-        // Chuyển trạng thái vé: IN_PROGRESS sau khi kích hoạt các anchor step
+        // Chuyển trạng thái vé: IN_PROGRESS nếu có ít nhất 1 bước mốc tự động bắt đầu, ngược lại ASSIGNED (vào hàng chờ)
         TicketStatus prevStatus = ticket.getStatus();
-        ticket.setStatus(TicketStatus.IN_PROGRESS);
+        TicketStatus targetTicketStatus = startedAnchorSteps.isEmpty() ? TicketStatus.ASSIGNED : TicketStatus.IN_PROGRESS;
+        ticket.setStatus(targetTicketStatus);
         ticket.setNeedsManualReview(false);
 
         // Tính toán hạn chót (deadline) của Ticket từ hạn chót trễ nhất của các bước
@@ -591,15 +593,17 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
 
         String historyNote = (request.getReviewNote() != null && !request.getReviewNote().isBlank())
                 ? request.getReviewNote()
-                : "Duyệt thủ công vé thành công, chuyển sang Đang xử lý";
+                : (targetTicketStatus == TicketStatus.IN_PROGRESS
+                    ? "Duyệt thủ công vé thành công, chuyển sang Đang xử lý"
+                    : "Duyệt thủ công vé thành công, đưa vào hàng chờ xử lý (ASSIGNED) do nhân viên đang bận");
         TicketHistory history = ticketHistoryMapper.toTicketHistory(
-                ticket, currentUser, ActionType.MANUAL_APPROVED, prevStatus, TicketStatus.IN_PROGRESS, historyNote
+                ticket, currentUser, ActionType.MANUAL_APPROVED, prevStatus, targetTicketStatus, historyNote
         );
         ticketHistoryRepository.save(history);
 
-        for (TicketStep anchorStep : anchorSteps) {
+        for (TicketStep anchorStep : startedAnchorSteps) {
             TicketHistory stepHistory = ticketHistoryMapper.toTicketHistory(
-                    ticket, currentUser, ActionType.WORK_STARTED, TicketStatus.IN_PROGRESS, TicketStatus.IN_PROGRESS,
+                    ticket, currentUser, ActionType.WORK_STARTED, targetTicketStatus, targetTicketStatus,
                     "Bắt đầu thực hiện bước mốc: " + (anchorStep.getStep() != null ? anchorStep.getStep().getStepName() : anchorStep.getId())
             );
             ticketHistoryRepository.save(stepHistory);
@@ -617,7 +621,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
         //Gửi thông báo
         sendReviewSuccessNotification(ticket);
         if (notificationService != null) {
-            notificationService.notifySosTicketStatusChanged(ticket, prevStatus, TicketStatus.IN_PROGRESS);
+            notificationService.notifySosTicketStatusChanged(ticket, prevStatus, targetTicketStatus);
         }
 
         return ticketMapper.toTicketResponse(ticket);
@@ -879,19 +883,57 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             }
         }
 
-        // Kích hoạt Anchor Steps: Quét tất cả các TicketStep có dependsOn.isEmpty(), chuyển ngay sang IN_PROGRESS, set deadline
-        List<TicketStep> anchorSteps = new ArrayList<>();
+        // Khóa hàng đợi của các Staff nhận anchor step theo thứ tự UUID tăng dần (chống race condition 2 ticket cùng tự lên IN_PROGRESS & tránh deadlock)
+        if (staffTicketQueueService != null) {
+            ticket.getSteps().stream()
+                    .filter(s -> s != null && (s.getDependsOn() == null || s.getDependsOn().isEmpty()))
+                    .map(TicketStep::getAssignee)
+                    .filter(Objects::nonNull)
+                    .map(User::getUserId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .sorted()
+                    .forEach(staffTicketQueueService::lockStaffQueue);
+        }
+
+        // Kích hoạt Anchor Steps: chỉ tự động chuyển sang IN_PROGRESS nếu nhân viên chưa có bước nào IN_PROGRESS;
+        // nếu nhân viên đã có >= 1 bước IN_PROGRESS thì giữ ASSIGNED và đưa vào hàng chờ Priority FIFO
+        List<TicketStep> startedAnchorSteps = new ArrayList<>();
+        Set<UUID> staffIdsWithInProgressInTx = new HashSet<>();
+        Map<UUID, LocalDateTime> lastQueuedAtInTx = new HashMap<>();
         for (TicketStep step : ticket.getSteps()) {
             if (step.getDependsOn() == null || step.getDependsOn().isEmpty()) {
-                step.setStatus(AssignmentStatus.IN_PROGRESS);
-                step.setStartedAt(now);
-                if (step.getDeadline() == null && step.getStep() != null && step.getStep().getDuration() != null && step.getStep().getDuration() > 0) {
-                    step.setDeadline(now.plusHours(step.getStep().getDuration()));
+                UUID assigneeId = step.getAssignee() != null ? step.getAssignee().getUserId() : null;
+                boolean alreadyInProgress = assigneeId != null && (
+                        staffIdsWithInProgressInTx.contains(assigneeId)
+                                || (staffTicketQueueService != null && staffTicketQueueService.hasInProgressStep(assigneeId))
+                );
+                if (!alreadyInProgress) {
+                    step.setStatus(AssignmentStatus.IN_PROGRESS);
+                    step.setStartedAt(now);
+                    step.setQueuedAt(null);
+                    if (step.getDeadline() == null && step.getStep() != null && step.getStep().getDuration() != null && step.getStep().getDuration() > 0) {
+                        step.setDeadline(now.plusHours(step.getStep().getDuration()));
+                    }
+                    startedAnchorSteps.add(step);
+                    if (assigneeId != null) {
+                        staffIdsWithInProgressInTx.add(assigneeId);
+                    }
+                } else {
+                    step.setStatus(AssignmentStatus.ASSIGNED);
+                    step.setStartedAt(null);
+                    LocalDateTime baseQueueTime = lastQueuedAtInTx.containsKey(assigneeId)
+                            ? lastQueuedAtInTx.get(assigneeId).plusNanos(1_000_000L)
+                            : (staffTicketQueueService != null
+                                ? staffTicketQueueService.nextQueueTimestamp(assigneeId, now)
+                                : now);
+                    step.setQueuedAt(baseQueueTime);
+                    lastQueuedAtInTx.put(assigneeId, baseQueueTime);
                 }
-                anchorSteps.add(step);
             } else {
                 step.setStatus(AssignmentStatus.ASSIGNED);
                 step.setStartedAt(null);
+                step.setQueuedAt(null);
             }
             step.setUpdatedAt(now);
         }
@@ -930,7 +972,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 }
             }
         }
-        return anchorSteps;
+        return startedAnchorSteps;
     }
 
     private void sendReviewSuccessNotification(Ticket ticket) {
@@ -1375,22 +1417,44 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
         LocalDateTime now = LocalDateTime.now();
         targetStep.setUpdatedAt(now);
 
-        // Nếu vé đang IN_PROGRESS và step đang ASSIGNED mà các điều kiện tiên quyết đã hoàn tất, tự kích hoạt
-        if (ticket.getStatus() == TicketStatus.IN_PROGRESS && targetStep.getStatus() == AssignmentStatus.ASSIGNED) {
+        // Nếu vé đang IN_PROGRESS (hoặc ASSIGNED) và step đang ASSIGNED mà các điều kiện tiên quyết đã hoàn tất:
+        // tự kích hoạt nếu nhân viên không có việc IN_PROGRESS, ngược lại đưa vào hàng chờ Priority FIFO
+        if ((ticket.getStatus() == TicketStatus.IN_PROGRESS || ticket.getStatus() == TicketStatus.ASSIGNED)
+                && targetStep.getStatus() == AssignmentStatus.ASSIGNED) {
             boolean allPrerequisitesResolved = newDependsOn.stream()
                     .filter(dep -> !dep.isDeleted() && dep.getStatus() != AssignmentStatus.CANCELLED)
                     .allMatch(dep -> dep.getStatus() == AssignmentStatus.RESOLVED 
                                   || dep.getStatus() == AssignmentStatus.COMPLETED);
             if (allPrerequisitesResolved) {
-                targetStep.setStatus(AssignmentStatus.IN_PROGRESS);
-                targetStep.setStartedAt(now);
-                if (targetStep.getDeadline() == null && targetStep.getStep() != null && targetStep.getStep().getDuration() != null && targetStep.getStep().getDuration() > 0) {
-                    targetStep.setDeadline(now.plusHours(targetStep.getStep().getDuration()));
+                UUID assigneeId = targetStep.getAssignee() != null ? targetStep.getAssignee().getUserId() : null;
+                boolean staffBusy = assigneeId != null
+                        && staffTicketQueueService != null
+                        && staffTicketQueueService.hasInProgressStep(assigneeId);
+                if (!staffBusy) {
+                    targetStep.setStatus(AssignmentStatus.IN_PROGRESS);
+                    targetStep.setStartedAt(now);
+                    targetStep.setQueuedAt(null);
+                    if (targetStep.getDeadline() == null && targetStep.getStep() != null && targetStep.getStep().getDuration() != null && targetStep.getStep().getDuration() > 0) {
+                        targetStep.setDeadline(now.plusHours(targetStep.getStep().getDuration()));
+                    }
+                    if (ticket.getStatus() == TicketStatus.ASSIGNED) {
+                        ticket.setStatus(TicketStatus.IN_PROGRESS);
+                        ticketRepository.save(ticket);
+                    }
+                    if (notificationService != null) {
+                        notificationService.notifyStepStarted(targetStep, currentUser);
+                        notificationService.notifyStepUnlockedForStaff(targetStep, null);
+                    }
+                } else {
+                    targetStep.setStatus(AssignmentStatus.ASSIGNED);
+                    targetStep.setStartedAt(null);
+                    targetStep.setQueuedAt(staffTicketQueueService.nextQueueTimestamp(assigneeId, now));
+                    if (notificationService != null) {
+                        notificationService.notifyStepAssigned(targetStep, currentUser);
+                    }
                 }
-                if (notificationService != null) {
-                    notificationService.notifyStepStarted(targetStep, currentUser);
-                    notificationService.notifyStepUnlockedForStaff(targetStep, null);
-                }
+            } else {
+                targetStep.setQueuedAt(null);
             }
         }
 
@@ -1642,6 +1706,7 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             if (isReopen || step.getStartedAt() == null) {
                 step.setStartedAt(now);
             }
+            step.setQueuedAt(null);
             step.setCompletedAt(null);
             step.setUpdatedAt(now);
             step = ticketStepRepository.save(step);

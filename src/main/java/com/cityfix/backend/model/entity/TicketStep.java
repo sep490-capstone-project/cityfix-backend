@@ -89,6 +89,9 @@ public class TicketStep {
     @Column(name = "started_at")
     private LocalDateTime startedAt;
 
+    @Column(name = "queued_at")
+    private LocalDateTime queuedAt;
+
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 

@@ -22,6 +22,13 @@ public interface TicketWorkflowEngine {
             String rawAddress
     );
 
+    WorkflowDispatchPlan prepareWorkflowDispatchPlan(
+            List<SubCategory> subCategories,
+            Point ticketLocation,
+            String rawAddress,
+            boolean isLifeThreatening
+    );
+
     List<TicketStep> instantiateWorkflowSteps(Ticket ticket, WorkflowDispatchPlan plan);
 
     void cloneSubStepsForTicketSteps(Collection<TicketStep> ticketSteps);

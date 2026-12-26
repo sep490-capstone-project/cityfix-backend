@@ -80,6 +80,7 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
     private final LocationService locationService;
     private final JurisdictionResolutionService jurisdictionResolutionService;
     private final SmartDispatchService smartDispatchService;
+    private final com.cityfix.backend.service.StaffTicketQueueService staffTicketQueueService;
 
     @PersistenceContext
     private EntityManager entityManager;
@@ -126,6 +127,9 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
         }
         completedStep.setUpdatedAt(now);
         ticketStepRepository.save(completedStep);
+        if (entityManager != null) {
+            entityManager.flush();
+        }
 
         if (staffDeadlineViolationService != null) {
             staffDeadlineViolationService.recordViolationOnStepCompletion(completedStep);
@@ -146,8 +150,10 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
             steps = ticketStepRepository.findByTicketTicketId(ticketId);
         }
 
-        // 1. Kích hoạt song song các bước con phụ thuộc nếu TẤT CẢ các bước tiên quyết đã RESOLVED/COMPLETED
+        // 1. Kích hoạt/đưa vào hàng chờ các bước con phụ thuộc nếu TẤT CẢ các bước tiên quyết đã RESOLVED/COMPLETED
         List<TicketStep> activatedSteps = new ArrayList<>();
+        Set<UUID> staffIdsWithInProgressInTx = new HashSet<>();
+        Map<UUID, LocalDateTime> lastQueuedAtInTx = new HashMap<>();
         for (TicketStep candidateStep : steps) {
             if (candidateStep.getId().equals(completedStep.getId())
                     || candidateStep.isDeleted()
@@ -164,35 +170,80 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
                             || dep.getStatus() == AssignmentStatus.COMPLETED);
 
             if (allPrerequisitesResolved) {
-                candidateStep.setStatus(AssignmentStatus.IN_PROGRESS);
-                candidateStep.setStartedAt(now);
-                if (candidateStep.getStep() != null && candidateStep.getStep().getDuration() != null && candidateStep.getStep().getDuration() > 0) {
-                    candidateStep.setDeadline(now.plusHours(candidateStep.getStep().getDuration()));
-                }
-                candidateStep.setUpdatedAt(now);
-                ticketStepRepository.save(candidateStep);
-                activatedSteps.add(candidateStep);
-
-                if (staffAvailabilitySyncService != null && candidateStep.getAssignee() != null) {
-                    staffAvailabilitySyncService.markBusy(candidateStep.getAssignee().getUserId());
-                }
-
-                // Record history for each activated step
-                User actor = completedStep.getAssignee() != null ? completedStep.getAssignee() : ticket.getUser();
-                TicketHistory history = ticketHistoryMapper.toTicketHistory(
-                        ticket, actor, ActionType.WORK_STARTED, TicketStatus.IN_PROGRESS, TicketStatus.IN_PROGRESS,
-                        "Bước '" + (completedStep.getStep() != null ? completedStep.getStep().getStepName() : completedStep.getId())
-                                + "' hoàn thành. Tự động kích hoạt bước '"
-                                + (candidateStep.getStep() != null ? candidateStep.getStep().getStepName() : candidateStep.getId())
-                                + "' sang Đang xử lý."
+                UUID candidateAssigneeId = candidateStep.getAssignee() != null ? candidateStep.getAssignee().getUserId() : null;
+                boolean staffAlreadyInProgress = candidateAssigneeId != null && (
+                        staffIdsWithInProgressInTx.contains(candidateAssigneeId)
+                                || (staffTicketQueueService != null && staffTicketQueueService.hasInProgressStep(candidateAssigneeId))
                 );
-                ticketHistoryRepository.save(history);
 
-                if (notificationService != null) {
-                    notificationService.notifyStepStarted(candidateStep, candidateStep.getAssignee());
-                    notificationService.notifyStepUnlockedForStaff(candidateStep, completedStep);
+                User actor = completedStep.getAssignee() != null ? completedStep.getAssignee() : ticket.getUser();
+                String completedStepName = completedStep.getStep() != null ? completedStep.getStep().getStepName() : String.valueOf(completedStep.getId());
+                String candidateStepName = candidateStep.getStep() != null ? candidateStep.getStep().getStepName() : String.valueOf(candidateStep.getId());
+
+                if (!staffAlreadyInProgress) {
+                    candidateStep.setStatus(AssignmentStatus.IN_PROGRESS);
+                    candidateStep.setStartedAt(now);
+                    candidateStep.setQueuedAt(null);
+                    if (candidateStep.getStep() != null && candidateStep.getStep().getDuration() != null && candidateStep.getStep().getDuration() > 0) {
+                        candidateStep.setDeadline(now.plusHours(candidateStep.getStep().getDuration()));
+                    }
+                    candidateStep.setUpdatedAt(now);
+                    ticketStepRepository.save(candidateStep);
+                    activatedSteps.add(candidateStep);
+                    if (candidateAssigneeId != null) {
+                        staffIdsWithInProgressInTx.add(candidateAssigneeId);
+                    }
+
+                    if (staffAvailabilitySyncService != null && candidateAssigneeId != null) {
+                        staffAvailabilitySyncService.markBusy(candidateAssigneeId);
+                    }
+
+                    TicketHistory history = ticketHistoryMapper.toTicketHistory(
+                            ticket, actor, ActionType.WORK_STARTED, TicketStatus.IN_PROGRESS, TicketStatus.IN_PROGRESS,
+                            "Bước '" + completedStepName
+                                    + "' hoàn thành. Tự động kích hoạt bước '"
+                                    + candidateStepName
+                                    + "' sang Đang xử lý."
+                    );
+                    ticketHistoryRepository.save(history);
+
+                    if (notificationService != null) {
+                        notificationService.notifyStepStarted(candidateStep, candidateStep.getAssignee());
+                        notificationService.notifyStepUnlockedForStaff(candidateStep, completedStep);
+                    }
+                    log.info("Ticket {} - Step {} completed. Activated downstream step {}.", ticketId, completedStep.getId(), candidateStep.getId());
+                } else {
+                    candidateStep.setStatus(AssignmentStatus.ASSIGNED);
+                    candidateStep.setStartedAt(null);
+                    LocalDateTime queuedAt = lastQueuedAtInTx.containsKey(candidateAssigneeId)
+                            ? lastQueuedAtInTx.get(candidateAssigneeId).plusNanos(1_000_000L)
+                            : (staffTicketQueueService != null
+                                ? staffTicketQueueService.nextQueueTimestamp(candidateAssigneeId, now)
+                                : now);
+                    candidateStep.setQueuedAt(queuedAt);
+                    lastQueuedAtInTx.put(candidateAssigneeId, queuedAt);
+                    candidateStep.setUpdatedAt(now);
+                    ticketStepRepository.save(candidateStep);
+
+                    if (staffAvailabilitySyncService != null) {
+                        staffAvailabilitySyncService.markBusy(candidateAssigneeId);
+                    }
+
+                    TicketHistory history = ticketHistoryMapper.toTicketHistory(
+                            ticket, actor, ActionType.ASSIGNED, TicketStatus.IN_PROGRESS, TicketStatus.IN_PROGRESS,
+                            "Bước '" + completedStepName
+                                    + "' hoàn thành. Bước '"
+                                    + candidateStepName
+                                    + "' đã được mở khóa và đưa vào hàng chờ (ASSIGNED) do nhân viên đang có vé Đang xử lý."
+                    );
+                    ticketHistoryRepository.save(history);
+
+                    if (notificationService != null) {
+                        notificationService.notifyStepAssigned(candidateStep, actor);
+                    }
+                    log.info("Ticket {} - Step {} completed. Queued unlocked downstream step {} for busy staff {}.",
+                            ticketId, completedStep.getId(), candidateStep.getId(), candidateAssigneeId);
                 }
-                log.info("Ticket {} - Step {} completed. Activated downstream step {}.", ticketId, completedStep.getId(), candidateStep.getId());
             }
         }
 
@@ -433,6 +484,7 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
             AssignmentStatus prevStatus = dependentStep.getStatus();
             dependentStep.setStatus(AssignmentStatus.ASSIGNED);
             dependentStep.setStartedAt(null);
+            dependentStep.setQueuedAt(null);
             dependentStep.setCompletedAt(null);
             dependentStep.setUpdatedAt(now);
             // Giữ nguyên dependentStep.notes (hướng dẫn của Manager)
@@ -504,6 +556,17 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
             List<SubCategory> subCategories,
             Point ticketLocation,
             String rawAddress
+    ) {
+        return prepareWorkflowDispatchPlan(subCategories, ticketLocation, rawAddress, false);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public WorkflowDispatchPlan prepareWorkflowDispatchPlan(
+            List<SubCategory> subCategories,
+            Point ticketLocation,
+            String rawAddress,
+            boolean isLifeThreatening
     ) {
         if (subCategories == null || subCategories.isEmpty()) {
             return WorkflowDispatchPlan.manualReview("Chuyển sang duyệt thủ công do sự cố chưa có danh mục chi tiết");
@@ -645,9 +708,9 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
 
             Optional<User> assigneeOpt;
             if (departmentLevel == ManagementLevel.THIRD_PARTY) {
-                assigneeOpt = smartDispatchService.selectBestStaff(
-                        department, masterStep, ticketLocation, Collections.emptySet()
-                );
+                assigneeOpt = isLifeThreatening
+                        ? smartDispatchService.selectBestStaff(department, masterStep, ticketLocation, Collections.emptySet(), true)
+                        : smartDispatchService.selectBestStaff(department, masterStep, ticketLocation, Collections.emptySet());
             } else {
                 Set<UUID> allAssignedStaffIds = new LinkedHashSet<>(assignedNonThirdPartyStaffByStep.values());
                 Set<UUID> parallelConflictStaffIds = new LinkedHashSet<>();
@@ -660,15 +723,15 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
                 }
 
                 // Attempt 1: ưu tiên chọn Đội chưa nhận bước nào khác trong cùng Ticket
-                assigneeOpt = smartDispatchService.selectBestStaff(
-                        department, masterStep, ticketLocation, allAssignedStaffIds
-                );
+                assigneeOpt = isLifeThreatening
+                        ? smartDispatchService.selectBestStaff(department, masterStep, ticketLocation, allAssignedStaffIds, true)
+                        : smartDispatchService.selectBestStaff(department, masterStep, ticketLocation, allAssignedStaffIds);
 
                 // Attempt 2: nếu hết đội khác nhưng có ít nhất 1 bước tuần tự trước đó, cho phép tái dùng đội (vẫn cấm trùng trên nhánh song song)
                 if (assigneeOpt.isEmpty() && allAssignedStaffIds.size() > parallelConflictStaffIds.size()) {
-                    assigneeOpt = smartDispatchService.selectBestStaff(
-                            department, masterStep, ticketLocation, parallelConflictStaffIds
-                    );
+                    assigneeOpt = isLifeThreatening
+                            ? smartDispatchService.selectBestStaff(department, masterStep, ticketLocation, parallelConflictStaffIds, true)
+                            : smartDispatchService.selectBestStaff(department, masterStep, ticketLocation, parallelConflictStaffIds);
                 }
             }
 
@@ -792,6 +855,86 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
             if (savedWithDeps != null && !savedWithDeps.isEmpty()) {
                 persistedSteps = savedWithDeps;
             }
+        }
+
+        // Pha 2.5: Tự động chuyển bước mốc (anchor step) sang IN_PROGRESS nếu Staff có 0 việc IN_PROGRESS;
+        // nếu Staff đã có >= 1 bước IN_PROGRESS thì giữ ASSIGNED và đưa vào hàng chờ Priority FIFO
+        if (staffTicketQueueService != null) {
+            persistedSteps.stream()
+                    .filter(s -> s != null && (s.getDependsOn() == null || s.getDependsOn().isEmpty()))
+                    .map(TicketStep::getAssignee)
+                    .filter(Objects::nonNull)
+                    .map(User::getUserId)
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .sorted()
+                    .forEach(staffTicketQueueService::lockStaffQueue);
+        }
+
+        LocalDateTime dispatchNow = LocalDateTime.now();
+        Set<UUID> staffIdsWithInProgressInTx = new HashSet<>();
+        Map<UUID, LocalDateTime> lastQueuedAtInTx = new HashMap<>();
+        List<TicketStep> startedAnchorSteps = new ArrayList<>();
+        boolean statusOrQueueChanged = false;
+
+        for (TicketStep ts : persistedSteps) {
+            if (ts == null) {
+                continue;
+            }
+            boolean isAnchor = ts.getDependsOn() == null || ts.getDependsOn().isEmpty();
+            if (isAnchor) {
+                UUID assigneeId = ts.getAssignee() != null ? ts.getAssignee().getUserId() : null;
+                boolean staffAlreadyInProgress = assigneeId != null && (
+                        staffIdsWithInProgressInTx.contains(assigneeId)
+                                || (staffTicketQueueService != null && staffTicketQueueService.hasInProgressStep(assigneeId))
+                );
+                if (!staffAlreadyInProgress) {
+                    ts.setStatus(AssignmentStatus.IN_PROGRESS);
+                    ts.setStartedAt(dispatchNow);
+                    ts.setQueuedAt(null);
+                    ts.setUpdatedAt(dispatchNow);
+                    startedAnchorSteps.add(ts);
+                    if (assigneeId != null) {
+                        staffIdsWithInProgressInTx.add(assigneeId);
+                    }
+                    statusOrQueueChanged = true;
+                } else {
+                    ts.setStatus(AssignmentStatus.ASSIGNED);
+                    ts.setStartedAt(null);
+                    LocalDateTime queuedAt = lastQueuedAtInTx.containsKey(assigneeId)
+                            ? lastQueuedAtInTx.get(assigneeId).plusNanos(1_000_000L)
+                            : (staffTicketQueueService != null
+                                ? staffTicketQueueService.nextQueueTimestamp(assigneeId, dispatchNow)
+                                : dispatchNow);
+                    ts.setQueuedAt(queuedAt);
+                    lastQueuedAtInTx.put(assigneeId, queuedAt);
+                    ts.setUpdatedAt(dispatchNow);
+                    statusOrQueueChanged = true;
+                }
+            } else {
+                ts.setQueuedAt(null);
+            }
+        }
+
+        if (statusOrQueueChanged) {
+            List<TicketStep> savedAfterActivation = ticketStepRepository.saveAll(persistedSteps);
+            if (savedAfterActivation != null && !savedAfterActivation.isEmpty()) {
+                persistedSteps = savedAfterActivation;
+            }
+        }
+
+        if (!startedAnchorSteps.isEmpty()) {
+            ticket.setStatus(TicketStatus.IN_PROGRESS);
+            if (ticketRepository != null) {
+                ticketRepository.save(ticket);
+            }
+            if (notificationService != null) {
+                for (TicketStep started : startedAnchorSteps) {
+                    notificationService.notifyStepStarted(started, started.getAssignee());
+                }
+            }
+        } else {
+            ticket.setStatus(TicketStatus.ASSIGNED);
         }
 
         if (ticket.getSteps() == null) {

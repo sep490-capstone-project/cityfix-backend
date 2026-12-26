@@ -113,6 +113,51 @@ public interface ZoneCategoryJurisdictionRepository extends JpaRepository<ZoneCa
             @Param("categoryId") UUID categoryId
     );
 
+    @Query(value = """
+            SELECT z.zone_id AS zoneId,
+                   z.code AS zoneCode,
+                   z.name AS zoneName,
+                   z.zone_type AS zoneType,
+                   z.buffer_meters AS bufferMeters,
+                   c.category_id AS categoryId,
+                   c.name AS categoryName,
+                   zcj.management_level AS managementLevel,
+                   zcj.priority AS priority,
+                   ST_Distance(
+                       z.geom::geography,
+                       ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326)::geography
+                   ) AS distanceMeters
+            FROM zone_category_jurisdiction zcj
+            INNER JOIN jurisdiction_zone z ON z.zone_id = zcj.zone_id
+            INNER JOIN category c ON c.category_id = zcj.category_id
+            WHERE z.is_deleted = false
+              AND z.is_active = true
+              AND zcj.is_deleted = false
+              AND zcj.is_active = true
+              AND c.is_deleted = false
+              AND c.is_active = true
+              AND (
+                  (z.zone_type = 'AREA'
+                      AND ST_Covers(z.geom, ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326)))
+                  OR (z.zone_type = 'ROAD'
+                      AND ST_DWithin(
+                          z.geom::geography,
+                          ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326)::geography,
+                          z.buffer_meters
+                      ))
+              )
+            ORDER BY zcj.priority DESC,
+                     ST_Distance(
+                         z.geom::geography,
+                         ST_SetSRID(ST_MakePoint(:longitude, :latitude), 4326)::geography
+                     ) ASC,
+                     z.zone_id ASC
+            """, nativeQuery = true)
+    List<JurisdictionResolutionProjection> resolveAllJurisdictionsByPoint(
+            @Param("latitude") double latitude,
+            @Param("longitude") double longitude
+    );
+
     interface OverlappingZoneProjection {
         UUID getZoneId();
         String getZoneCode();

@@ -126,6 +126,10 @@ public class TicketController {
 
     @PostMapping("/analyze")
     // @PreAuthorize("hasRole('RESIDENT')") // Tạm tắt JWT
+    @Operation(
+            summary = "Phân tích hình ảnh/video sự cố bằng AI (hỗ trợ đối chiếu vị trí GPS & phân cấp quản lý)",
+            description = "Phân tích tối đa 7 ảnh/video để nhận diện đa SubCategory, chấm điểm ưu tiên và mô tả hiện trạng. Nếu truyền kèm latitude và longitude, hệ thống sẽ đối chiếu địa giới hành chính và bảng phân vùng quản lý (jurisdiction_zone / zone_category_jurisdiction) trong DB để AI phân loại chính xác danh mục theo khu vực và cấp quản lý (WARD / CITY / THIRD_PARTY)."
+    )
     public ResponseEntity<BaseResponse<AiAnalyzeResponse>> analyzeMedia(
             @Valid @RequestBody AiAnalyzeRequest request) {
         
