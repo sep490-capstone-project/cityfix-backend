@@ -22,6 +22,8 @@ public interface ZoneCategoryJurisdictionRepository extends JpaRepository<ZoneCa
 
     Optional<ZoneCategoryJurisdiction> findByZone_ZoneIdAndCategory_CategoryIdAndIsDeletedFalse(UUID zoneId, UUID categoryId);
 
+    Optional<ZoneCategoryJurisdiction> findByZone_ZoneIdAndCategory_CategoryIdAndIsDeletedFalseAndIsActiveTrue(UUID zoneId, UUID categoryId);
+
     boolean existsByZone_ZoneIdAndCategory_CategoryIdAndIsDeletedFalse(UUID zoneId, UUID categoryId);
 
     @Query(value = """

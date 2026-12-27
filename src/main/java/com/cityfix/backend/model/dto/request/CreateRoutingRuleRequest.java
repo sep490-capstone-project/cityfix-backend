@@ -19,5 +19,11 @@ public record CreateRoutingRuleRequest(
 
     @NotBlank(message = "Phường/Xã không được để trống")
     @Size(max = 100, message = "Phường/Xã không được vượt quá 100 ký tự")
-    String ward
-) {}
+    String ward,
+
+    UUID zoneId
+) {
+    public CreateRoutingRuleRequest(UUID departmentId, UUID categoryId, String province, String ward) {
+        this(departmentId, categoryId, province, ward, null);
+    }
+}

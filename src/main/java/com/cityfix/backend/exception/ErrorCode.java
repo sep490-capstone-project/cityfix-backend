@@ -148,6 +148,16 @@ public enum ErrorCode {
             "Quy tắc định tuyến cho khu vực và loại sự cố này đã tồn tại"
     ),
 
+    ZONE_CATEGORY_JURISDICTION_NOT_FOUND(
+            HttpStatus.BAD_REQUEST,
+            "Khu vực này chưa được cấu hình phân cấp quản lý cho danh mục sự cố đã chọn"
+    ),
+
+    ROUTING_RULE_LEVEL_MISMATCH(
+            HttpStatus.FORBIDDEN,
+            "Phòng ban không có quyền xử lý: phân cấp của phòng ban không trùng với phân cấp quản lý của khu vực và danh mục này"
+    ),
+
     TICKET_NOT_FOUND(
             HttpStatus.NOT_FOUND,
             "Không tìm thấy vé"
