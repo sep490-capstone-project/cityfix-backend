@@ -2,6 +2,7 @@ package com.cityfix.backend.service.impl;
 
 import com.cityfix.backend.exception.AppException;
 import com.cityfix.backend.exception.ErrorCode;
+import com.cityfix.backend.mapper.AdminUserMapper;
 import com.cityfix.backend.model.dto.request.AdminUserRequest;
 import com.cityfix.backend.model.dto.response.AdminUserResponse;
 import com.cityfix.backend.model.dto.response.SpecialtyResponse;
@@ -43,6 +44,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     private final StaffSpecialtyRepository staffSpecialtyRepository;
     private final PasswordEncoder passwordEncoder;
     private final TokenService tokenService;
+    private final AdminUserMapper adminUserMapper;
 
     @Override
     @Transactional(readOnly = true)
@@ -105,6 +107,8 @@ public class AdminUserServiceImpl implements AdminUserService {
         List<Department> departments = resolveDepartments(request.getDepartmentId(), request.getDepartmentIds());
         UserStatus targetStatus = request.getStatus() != null ? request.getStatus() : UserStatus.ACTIVE;
 
+        ManagementLevel resolvedManagerLevel = validateAndResolveManagementLevel(role, request.getManagementLevel(), departments);
+
         if (isStaff(role) && targetStatus == UserStatus.ACTIVE) {
             validateThirdPartySingleActiveStaff(departments, null);
         }
@@ -129,6 +133,7 @@ public class AdminUserServiceImpl implements AdminUserService {
                 .ward(request.getWard())
                 .address(request.getAddress())
                 .role(role)
+                .managementLevel(resolvedManagerLevel)
                 .isAvailable(request.getIsAvailable() != null ? request.getIsAvailable() : Boolean.TRUE)
                 .status(targetStatus)
                 .build();
@@ -240,6 +245,9 @@ public class AdminUserServiceImpl implements AdminUserService {
             }
         }
 
+        ManagementLevel resolvedManagerLevel = validateAndResolveManagementLevel(newRole, request.getManagementLevel(), effectiveDepartments);
+        user.setManagementLevel(resolvedManagerLevel);
+
         if (request.getIsAvailable() != null) {
             user.setIsAvailable(request.getIsAvailable());
         }
@@ -340,6 +348,47 @@ public class AdminUserServiceImpl implements AdminUserService {
         return departments;
     }
 
+    private boolean isManager(Role role) {
+        if (role == null || role.getRoleName() == null) return false;
+        String r = role.getRoleName().toUpperCase();
+        return "MANAGER".equals(r) || "ROLE_MANAGER".equals(r);
+    }
+
+    private ManagementLevel validateAndResolveManagementLevel(
+            Role role,
+            ManagementLevel requestedLevel,
+            List<Department> departments
+    ) {
+        if (isManager(role)) {
+            if (requestedLevel == null
+                    || (requestedLevel != ManagementLevel.WARD && requestedLevel != ManagementLevel.CITY)) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Tài khoản vai trò MANAGER bắt buộc phải cấu hình managementLevel là WARD hoặc CITY"
+                );
+            }
+            if (requestedLevel == ManagementLevel.WARD && departments != null) {
+                boolean hasCityDept = departments.stream()
+                        .filter(Objects::nonNull)
+                        .anyMatch(d -> d.getManagementLevel() == ManagementLevel.CITY);
+                if (hasCityDept) {
+                    throw new AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Quản lý cấp Phường (WARD) không thể được gán vào phòng ban cấp Thành phố (CITY)"
+                    );
+                }
+            }
+            return requestedLevel;
+        }
+        if (requestedLevel != null) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Chỉ tài khoản vai trò MANAGER mới được phép truyền managementLevel"
+            );
+        }
+        return null;
+    }
+
     private boolean isStaff(Role role) {
         if (role == null || role.getRoleName() == null) return false;
         String r = role.getRoleName().toUpperCase();
@@ -418,18 +467,7 @@ public class AdminUserServiceImpl implements AdminUserService {
     }
 
     private List<SpecialtyResponse> toSpecialtyResponses(List<Specialty> specialties) {
-        if (specialties == null || specialties.isEmpty()) {
-            return Collections.emptyList();
-        }
-        return specialties.stream()
-                .filter(sp -> sp != null && sp.isActive() && !sp.isDeleted())
-                .map(sp -> SpecialtyResponse.builder()
-                        .specialtyId(sp.getSpecialtyId())
-                        .name(sp.getName())
-                        .description(sp.getDescription())
-                        .isActive(sp.isActive())
-                        .build())
-                .collect(Collectors.toList());
+        return resolveMapper().toSpecialtyResponses(specialties);
     }
 
     private void syncUserDepartments(User user, List<Department> targetDepartments) {
@@ -481,6 +519,12 @@ public class AdminUserServiceImpl implements AdminUserService {
         return mapToResponse(user, userDepts, specialties, false);
     }
 
+    private AdminUserMapper resolveMapper() {
+        return adminUserMapper != null
+                ? adminUserMapper
+                : org.mapstruct.factory.Mappers.getMapper(AdminUserMapper.class);
+    }
+
     private AdminUserResponse mapToResponse(User user, List<Department> preloadedDepts, List<SpecialtyResponse> specialties, boolean allowLazyFallback) {
         List<Department> userDepts = preloadedDepts;
         if (allowLazyFallback && (userDepts == null || userDepts.isEmpty()) && user.getUserDepartments() != null) {
@@ -493,38 +537,6 @@ public class AdminUserServiceImpl implements AdminUserService {
                 userDepts = Collections.emptyList();
             }
         }
-        if (userDepts == null) {
-            userDepts = Collections.emptyList();
-        }
-
-        UUID primaryDepartmentId = userDepts.isEmpty() ? null : userDepts.get(0).getDepartmentId();
-
-        List<AdminUserResponse.DepartmentSummaryResponse> deptSummaries = userDepts.stream()
-                .map(d -> AdminUserResponse.DepartmentSummaryResponse.builder()
-                        .departmentId(d.getDepartmentId())
-                        .departmentName(d.getName())
-                        .managementLevel(d.getManagementLevel() != null ? d.getManagementLevel() : ManagementLevel.WARD)
-                        .build())
-                .collect(Collectors.toList());
-
-        return AdminUserResponse.builder()
-                .userId(user.getUserId())
-                .email(user.getEmail())
-                .fullName(user.getFullName())
-                .phoneNumber(user.getPhoneNumber())
-                .province(user.getProvince())
-                .ward(user.getWard())
-                .address(user.getAddress())
-                .roleName(user.getRole() != null ? user.getRole().getRoleName() : null)
-                .roleId(user.getRole() != null ? user.getRole().getRoleId() : null)
-                .departmentId(primaryDepartmentId)
-                .departments(deptSummaries)
-                .isAvailable(user.getIsAvailable())
-                .completedTasksCount(user.getCompletedTasksCount())
-                .specialties(specialties != null ? specialties : Collections.emptyList())
-                .status(user.getStatus())
-                .createdAt(user.getCreatedAt())
-                .updatedAt(user.getUpdatedAt())
-                .build();
+        return resolveMapper().toAdminUserResponse(user, userDepts, specialties);
     }
 }

@@ -9,6 +9,7 @@ import com.cityfix.backend.model.entity.TicketStep;
 import com.cityfix.backend.model.entity.TicketSubCategory;
 import com.cityfix.backend.model.entity.User;
 import com.cityfix.backend.model.entity.UserDepartment;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.repository.RoutingRuleRepository;
 import com.cityfix.backend.repository.TicketStepRepository;
 import com.cityfix.backend.repository.UserDepartmentRepository;
@@ -30,6 +31,33 @@ public class ManagerDepartmentAccessValidator {
     private final TicketStepRepository ticketStepRepository;
     private final RoutingRuleRepository routingRuleRepository;
 
+    public Set<ManagementLevel> resolveAllowedTicketLevels(User manager) {
+        if (manager == null) {
+            throw new AppException(ErrorCode.FORBIDDEN);
+        }
+        ManagementLevel managerLevel = manager.getManagementLevel();
+        if (managerLevel == ManagementLevel.CITY) {
+            return Set.of(ManagementLevel.CITY);
+        }
+        if (managerLevel == ManagementLevel.WARD) {
+            return Set.of(ManagementLevel.WARD, ManagementLevel.THIRD_PARTY);
+        }
+        throw new AppException(ErrorCode.FORBIDDEN, "Tài khoản quản lý chưa được cấu hình cấp quản lý (WARD/CITY).");
+    }
+
+    public void validateTicketManagementLevelAccess(User manager, Ticket ticket) {
+        if (ticket == null) {
+            throw new AppException(ErrorCode.TICKET_NOT_FOUND);
+        }
+        Set<ManagementLevel> allowedLevels = resolveAllowedTicketLevels(manager);
+        ManagementLevel ticketLevel = ticket.getManagementLevel() != null
+                ? ticket.getManagementLevel()
+                : ManagementLevel.WARD;
+        if (!allowedLevels.contains(ticketLevel)) {
+            throw new AppException(ErrorCode.FORBIDDEN, "Vé không thuộc cấp quản lý của bạn.");
+        }
+    }
+
     public Set<UUID> requireManagedDepartmentIds(User manager) {
         Set<UUID> deptIds = resolveUserDepartmentIds(manager);
         if (deptIds.isEmpty()) {
@@ -44,6 +72,8 @@ public class ManagerDepartmentAccessValidator {
             throw new AppException(ErrorCode.TICKET_NOT_FOUND);
         }
 
+        validateTicketManagementLevelAccess(manager, ticket);
+
         if (!isTicketInManagedDepartments(ticket, managerDeptIds)) {
             throw new AppException(ErrorCode.FORBIDDEN, "Vé không thuộc phòng ban bạn quản lý.");
         }
@@ -53,6 +83,10 @@ public class ManagerDepartmentAccessValidator {
         Set<UUID> managerDeptIds = requireManagedDepartmentIds(manager);
         if (step == null) {
             throw new AppException(ErrorCode.STEP_NOT_FOUND);
+        }
+
+        if (step.getTicket() != null) {
+            validateTicketManagementLevelAccess(manager, step.getTicket());
         }
 
         if (requireAssigneeDepartmentMatch) {

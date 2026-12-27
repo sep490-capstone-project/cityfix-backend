@@ -111,6 +111,13 @@ class ManagerTicketServiceImplTest {
         managerUser.setUserId(UUID.randomUUID());
         managerUser.setEmail("manager@cityfix.com");
         managerUser.setRole(managerRole);
+        managerUser.setManagementLevel(com.cityfix.backend.model.enums.ManagementLevel.WARD);
+
+        lenient().when(managerDepartmentAccessValidator.resolveAllowedTicketLevels(any()))
+                .thenReturn(Set.of(
+                        com.cityfix.backend.model.enums.ManagementLevel.WARD,
+                        com.cityfix.backend.model.enums.ManagementLevel.THIRD_PARTY
+                ));
 
         staffUser = new User();
         staffUser.setUserId(UUID.randomUUID());
@@ -431,7 +438,7 @@ class ManagerTicketServiceImplTest {
         t.setTicketId(UUID.randomUUID());
         Page<Ticket> ticketPage = new PageImpl<>(List.of(t));
 
-        when(ticketRepository.findTicketsByDepartmentAndCriteria(deptId, Priority.HIGH, TicketStatus.IN_PROGRESS, pageable))
+        when(ticketRepository.findTicketsByDepartmentAndCriteria(eq(deptId), eq(Priority.HIGH), eq(TicketStatus.IN_PROGRESS), anyCollection(), eq(pageable)))
                 .thenReturn(ticketPage);
         when(ticketMapper.toTicketResponse(t)).thenReturn(TicketResponse.builder().id(t.getTicketId()).build());
         when(departmentRepository.findById(deptId)).thenReturn(Optional.of(dept));
@@ -455,7 +462,7 @@ class ManagerTicketServiceImplTest {
         Pageable pageable = PageRequest.of(0, 10);
         Page<Ticket> emptyPage = new PageImpl<>(Collections.emptyList());
 
-        when(ticketRepository.findTicketsByDepartmentAndCriteria(deptId, null, null, pageable))
+        when(ticketRepository.findTicketsByDepartmentAndCriteria(eq(deptId), isNull(), isNull(), anyCollection(), eq(pageable)))
                 .thenReturn(emptyPage);
 
         Page<TicketResponse> result = managerTicketService.getDepartmentTickets(
@@ -463,7 +470,7 @@ class ManagerTicketServiceImplTest {
 
         assertThat(result).isNotNull();
         assertThat(result.getContent()).isEmpty();
-        verify(ticketRepository).findTicketsByDepartmentAndCriteria(deptId, null, null, pageable);
+        verify(ticketRepository).findTicketsByDepartmentAndCriteria(eq(deptId), isNull(), isNull(), anyCollection(), eq(pageable));
     }
 
     @Test
@@ -525,7 +532,7 @@ class ManagerTicketServiceImplTest {
         Pageable pageable = PageRequest.of(0, 10);
         Page<Ticket> emptyPage = new PageImpl<>(Collections.emptyList(), pageable, 0);
 
-        when(ticketRepository.findTicketsByDepartmentAndCriteria(myDeptId, null, null, pageable))
+        when(ticketRepository.findTicketsByDepartmentAndCriteria(eq(myDeptId), isNull(), isNull(), anyCollection(), eq(pageable)))
                 .thenReturn(emptyPage);
         when(departmentRepository.findById(myDeptId)).thenReturn(Optional.of(myDept));
 
@@ -533,7 +540,7 @@ class ManagerTicketServiceImplTest {
                 myDeptId, null, null, pageable);
 
         assertThat(result).isNotNull();
-        verify(ticketRepository).findTicketsByDepartmentAndCriteria(myDeptId, null, null, pageable);
+        verify(ticketRepository).findTicketsByDepartmentAndCriteria(eq(myDeptId), isNull(), isNull(), anyCollection(), eq(pageable));
     }
 
     @Test
@@ -553,7 +560,7 @@ class ManagerTicketServiceImplTest {
         Pageable pageable = PageRequest.of(0, 10);
         Page<Ticket> emptyPage = new PageImpl<>(Collections.emptyList(), pageable, 0);
 
-        when(ticketRepository.findTicketsByDepartmentAndCriteria(anyDeptId, null, null, pageable))
+        when(ticketRepository.findTicketsByDepartmentAndCriteria(eq(anyDeptId), isNull(), isNull(), anyCollection(), eq(pageable)))
                 .thenReturn(emptyPage);
         when(departmentRepository.findById(anyDeptId)).thenReturn(Optional.of(anyDept));
 
@@ -561,7 +568,7 @@ class ManagerTicketServiceImplTest {
                 anyDeptId, null, null, pageable);
 
         assertThat(result).isNotNull();
-        verify(ticketRepository).findTicketsByDepartmentAndCriteria(anyDeptId, null, null, pageable);
+        verify(ticketRepository).findTicketsByDepartmentAndCriteria(eq(anyDeptId), isNull(), isNull(), anyCollection(), eq(pageable));
     }
 
     @Test
@@ -777,7 +784,7 @@ class ManagerTicketServiceImplTest {
         Page<Ticket> ticketPage = new PageImpl<>(List.of(ticket), pageable, 1);
 
         when(userDepartmentRepository.findDepartmentsByUserId(managerUser.getUserId())).thenReturn(List.of(dept));
-        when(ticketRepository.findTicketsByAssigneeDepartmentIds(any(), eq(pageable))).thenReturn(ticketPage);
+        when(ticketRepository.findTicketsByAssigneeDepartmentIds(any(), anyCollection(), eq(pageable))).thenReturn(ticketPage);
         when(ticketMapper.toTicketResponse(ticket)).thenReturn(TicketResponse.builder().id(ticketId).description("Sự cố ngập nước").build());
         when(ticketStepMapper.toTicketStepResponseList(List.of(step1, step2))).thenReturn(List.of(stepRes1, stepRes2));
 
@@ -838,7 +845,7 @@ class ManagerTicketServiceImplTest {
         Pageable pageable = PageRequest.of(0, 20);
         Page<Ticket> ticketPage = new PageImpl<>(List.of(ticket), pageable, 1);
 
-        when(ticketRepository.findResolvedTicketsWithAllStepsResolvedByDepartmentIds(eq(Set.of(deptId)), eq(pageable)))
+        when(ticketRepository.findResolvedTicketsWithAllStepsResolvedByDepartmentIds(eq(Set.of(deptId)), anyCollection(), eq(pageable)))
                 .thenReturn(ticketPage);
         when(ticketMapper.toTicketResponse(ticket)).thenReturn(
                 TicketResponse.builder().id(ticketId).status(TicketStatus.RESOLVED).build()
@@ -1640,7 +1647,7 @@ class ManagerTicketServiceImplTest {
                 .build();
 
         Pageable pageable = PageRequest.of(0, 20);
-        when(ticketRepository.findInitiatedTicketsByDepartmentIds(eq(Set.of(deptAId)), eq(pageable)))
+        when(ticketRepository.findInitiatedTicketsByDepartmentIds(eq(Set.of(deptAId)), anyCollection(), eq(pageable)))
                 .thenReturn(new PageImpl<>(List.of(ticketWardA), pageable, 25));
         when(routingRuleRepository.findByCategoryCategoryIdInAndIsDeletedFalse(any()))
                 .thenReturn(List.of(ruleA, ruleB));
@@ -1654,7 +1661,7 @@ class ManagerTicketServiceImplTest {
         assertThat(result.getTotalElements()).isEqualTo(25);
         assertThat(result.getContent().get(0).getId()).isEqualTo(ticketWardA.getTicketId());
         assertThat(result.getContent().get(0).getDepartmentId()).isEqualTo(deptAId);
-        verify(ticketRepository).findInitiatedTicketsByDepartmentIds(eq(Set.of(deptAId)), eq(pageable));
+        verify(ticketRepository).findInitiatedTicketsByDepartmentIds(eq(Set.of(deptAId)), anyCollection(), eq(pageable));
         verify(ticketRepository, never()).findByStatus(eq(TicketStatus.INITIATED), any());
     }
 
@@ -1674,7 +1681,7 @@ class ManagerTicketServiceImplTest {
                 .isEqualTo(ErrorCode.USER_NOT_IN_DEPARTMENT);
 
         verify(ticketRepository, never()).findResolvedTicketsWithAllStepsResolved(any());
-        verify(ticketRepository, never()).findResolvedTicketsWithAllStepsResolvedByDepartmentIds(any(), any());
+        verify(ticketRepository, never()).findResolvedTicketsWithAllStepsResolvedByDepartmentIds(any(), any(), any());
     }
 
     @Test
@@ -1696,7 +1703,7 @@ class ManagerTicketServiceImplTest {
         Pageable pageable = PageRequest.of(0, 20);
         Page<Ticket> ticketPage = new PageImpl<>(List.of(ticket), pageable, 1);
 
-        when(ticketRepository.findResolvedTicketsWithAllStepsResolvedByDepartmentIds(any(), eq(pageable)))
+        when(ticketRepository.findResolvedTicketsWithAllStepsResolvedByDepartmentIds(any(), anyCollection(), eq(pageable)))
                 .thenReturn(ticketPage);
         when(ticketMapper.toTicketResponse(ticket)).thenReturn(
                 TicketResponse.builder().id(ticketId).status(TicketStatus.RESOLVED).build()
@@ -1706,7 +1713,7 @@ class ManagerTicketServiceImplTest {
         Page<TicketResponse> result = managerTicketService.getResolvedTickets(pageable);
 
         assertThat(result.getContent()).hasSize(1);
-        verify(ticketRepository).findResolvedTicketsWithAllStepsResolvedByDepartmentIds(eq(Set.of(deptId)), eq(pageable));
+        verify(ticketRepository).findResolvedTicketsWithAllStepsResolvedByDepartmentIds(eq(Set.of(deptId)), anyCollection(), eq(pageable));
     }
 
     @Test
@@ -1718,7 +1725,7 @@ class ManagerTicketServiceImplTest {
         mockCurrentUser(managerUser);
 
         Pageable pageable = PageRequest.of(0, 20);
-        when(ticketRepository.findResolvedTicketsWithAllStepsResolvedByDepartmentIds(eq(Set.of(deptId)), eq(pageable)))
+        when(ticketRepository.findResolvedTicketsWithAllStepsResolvedByDepartmentIds(eq(Set.of(deptId)), anyCollection(), eq(pageable)))
                 .thenReturn(Page.empty(pageable));
 
         Page<TicketResponse> result = managerTicketService.getResolvedTickets(pageable);
@@ -1726,7 +1733,7 @@ class ManagerTicketServiceImplTest {
         assertThat(result).isNotNull();
         assertThat(result.getContent()).isEmpty();
         assertThat(result.getTotalElements()).isZero();
-        verify(ticketRepository).findResolvedTicketsWithAllStepsResolvedByDepartmentIds(eq(Set.of(deptId)), eq(pageable));
+        verify(ticketRepository).findResolvedTicketsWithAllStepsResolvedByDepartmentIds(eq(Set.of(deptId)), anyCollection(), eq(pageable));
     }
 
     @Test
@@ -1740,7 +1747,7 @@ class ManagerTicketServiceImplTest {
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.FORBIDDEN);
 
-        verify(ticketRepository, never()).findResolvedTicketsWithAllStepsResolvedByDepartmentIds(any(), any());
+        verify(ticketRepository, never()).findResolvedTicketsWithAllStepsResolvedByDepartmentIds(any(), any(), any());
     }
 
     @Test
@@ -1757,9 +1764,9 @@ class ManagerTicketServiceImplTest {
         Pageable pageable = PageRequest.of(0, 20);
         when(userDepartmentRepository.findDepartmentsByUserId(managerUser.getUserId()))
                 .thenReturn(List.of(deptA));
-        when(ticketRepository.findTicketsByAssigneeDepartmentIds(eq(Set.of(deptAId)), eq(pageable)))
+        when(ticketRepository.findTicketsByAssigneeDepartmentIds(eq(Set.of(deptAId)), anyCollection(), eq(pageable)))
                 .thenReturn(Page.empty(pageable));
-        when(ticketRepository.findTicketsByDepartmentAndCriteria(eq(deptAId), eq(null), eq(null), eq(pageable)))
+        when(ticketRepository.findTicketsByDepartmentAndCriteria(eq(deptAId), eq(null), eq(null), anyCollection(), eq(pageable)))
                 .thenReturn(Page.empty(pageable));
         when(departmentRepository.findById(deptAId)).thenReturn(Optional.of(deptA));
 
@@ -1801,7 +1808,7 @@ class ManagerTicketServiceImplTest {
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.USER_NOT_IN_DEPARTMENT);
 
-        verify(ticketRepository, never()).findInitiatedTicketsByDepartmentIds(any(), any());
+        verify(ticketRepository, never()).findInitiatedTicketsByDepartmentIds(any(), any(), any());
     }
 
     @Test
@@ -1825,7 +1832,7 @@ class ManagerTicketServiceImplTest {
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.USER_NOT_IN_DEPARTMENT);
 
-        verify(ticketRepository, never()).findResolvedTicketsWithAllStepsResolvedByDepartmentIds(any(), any());
+        verify(ticketRepository, never()).findResolvedTicketsWithAllStepsResolvedByDepartmentIds(any(), any(), any());
     }
 
     @Test
@@ -1849,7 +1856,7 @@ class ManagerTicketServiceImplTest {
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.USER_NOT_IN_DEPARTMENT);
 
-        verify(ticketRepository, never()).findTicketsByAssigneeDepartmentIds(any(), any());
+        verify(ticketRepository, never()).findTicketsByAssigneeDepartmentIds(any(), any(), any());
     }
 
     @Test
@@ -1873,7 +1880,7 @@ class ManagerTicketServiceImplTest {
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.USER_NOT_IN_DEPARTMENT);
 
-        verify(ticketRepository, never()).findTicketsByDepartmentAndCriteria(any(), any(), any(), any());
+        verify(ticketRepository, never()).findTicketsByDepartmentAndCriteria(any(), any(), any(), any(), any());
     }
 
     @Test
@@ -1957,7 +1964,7 @@ class ManagerTicketServiceImplTest {
         mockCurrentUser(managerUser);
 
         Pageable pageable = PageRequest.of(0, 20);
-        when(ticketRepository.findInitiatedTicketsByDepartmentIds(eq(Set.of(deptId)), eq(pageable)))
+        when(ticketRepository.findInitiatedTicketsByDepartmentIds(eq(Set.of(deptId)), anyCollection(), eq(pageable)))
                 .thenReturn(Page.empty(pageable));
 
         Page<TicketResponse> result = managerTicketService.getInitiatedTickets(pageable);

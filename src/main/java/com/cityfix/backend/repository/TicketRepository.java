@@ -179,7 +179,9 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
     @Query(value = """
         SELECT t FROM Ticket t
         LEFT JOIN t.ticketLocation tl
+        JOIN t.ticketAssessment ta
         WHERE t.status = com.cityfix.backend.model.enums.TicketStatus.INITIATED
+          AND ta.managementLevel IN :allowedManagementLevels
           AND EXISTS (
               SELECT 1 FROM RoutingRule rr, TicketSubCategory tsc
               WHERE tsc.ticket = t
@@ -213,7 +215,9 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         countQuery = """
         SELECT COUNT(t) FROM Ticket t
         LEFT JOIN t.ticketLocation tl
+        JOIN t.ticketAssessment ta
         WHERE t.status = com.cityfix.backend.model.enums.TicketStatus.INITIATED
+          AND ta.managementLevel IN :allowedManagementLevels
           AND EXISTS (
               SELECT 1 FROM RoutingRule rr, TicketSubCategory tsc
               WHERE tsc.ticket = t
@@ -246,6 +250,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         """)
     Page<Ticket> findInitiatedTicketsByDepartmentIds(
             @Param("departmentIds") java.util.Collection<UUID> departmentIds,
+            @Param("allowedManagementLevels") java.util.Collection<com.cityfix.backend.model.enums.ManagementLevel> allowedManagementLevels,
             Pageable pageable
     );
 
@@ -295,7 +300,9 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
     @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
     @Query(value = """
         SELECT t FROM Ticket t
+        JOIN t.ticketAssessment ta
         WHERE t.status = com.cityfix.backend.model.enums.TicketStatus.RESOLVED
+          AND ta.managementLevel IN :allowedManagementLevels
           AND EXISTS (
               SELECT 1 FROM TicketStep ts
               WHERE ts.ticket = t
@@ -322,7 +329,9 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         """,
         countQuery = """
         SELECT COUNT(t) FROM Ticket t
+        JOIN t.ticketAssessment ta
         WHERE t.status = com.cityfix.backend.model.enums.TicketStatus.RESOLVED
+          AND ta.managementLevel IN :allowedManagementLevels
           AND EXISTS (
               SELECT 1 FROM TicketStep ts
               WHERE ts.ticket = t
@@ -349,6 +358,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         """)
     Page<Ticket> findResolvedTicketsWithAllStepsResolvedByDepartmentIds(
             @Param("departmentIds") java.util.Collection<UUID> departmentIds,
+            @Param("allowedManagementLevels") java.util.Collection<com.cityfix.backend.model.enums.ManagementLevel> allowedManagementLevels,
             Pageable pageable
     );
 
@@ -431,6 +441,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         )
         AND (:priority IS NULL OR ta.priority = :priority)
         AND (:status IS NULL OR t.status = :status)
+        AND ta.managementLevel IN :allowedManagementLevels
         """,
         countQuery = """
         SELECT COUNT(t) FROM Ticket t
@@ -489,19 +500,23 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         )
         AND (:priority IS NULL OR ta.priority = :priority)
         AND (:status IS NULL OR t.status = :status)
+        AND ta.managementLevel IN :allowedManagementLevels
         """)
     Page<Ticket> findTicketsByDepartmentAndCriteria(
             @Param("departmentId") UUID departmentId,
 
             @Param("priority") Priority priority,
             @Param("status") TicketStatus status,
+            @Param("allowedManagementLevels") java.util.Collection<com.cityfix.backend.model.enums.ManagementLevel> allowedManagementLevels,
             Pageable pageable
     );
 
     @EntityGraph(attributePaths = {"user", "user.userProfile", "ticketLocation", "ticketAssessment"})
     @Query(value = """
         SELECT t FROM Ticket t
-        WHERE EXISTS (
+        JOIN t.ticketAssessment ta
+        WHERE ta.managementLevel IN :allowedManagementLevels
+          AND EXISTS (
             SELECT 1 FROM TicketStep ts
             WHERE ts.ticket = t
               AND ts.isDeleted = false
@@ -516,7 +531,9 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         """,
         countQuery = """
         SELECT COUNT(t) FROM Ticket t
-        WHERE EXISTS (
+        JOIN t.ticketAssessment ta
+        WHERE ta.managementLevel IN :allowedManagementLevels
+          AND EXISTS (
             SELECT 1 FROM TicketStep ts
             WHERE ts.ticket = t
               AND ts.isDeleted = false
@@ -531,6 +548,7 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
         """)
     Page<Ticket> findTicketsByAssigneeDepartmentIds(
             @Param("departmentIds") java.util.Collection<UUID> departmentIds,
+            @Param("allowedManagementLevels") java.util.Collection<com.cityfix.backend.model.enums.ManagementLevel> allowedManagementLevels,
             Pageable pageable
     );
 

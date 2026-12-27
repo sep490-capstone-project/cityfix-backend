@@ -219,6 +219,26 @@ public class Ticket {
         ensureTicketAssessment().setDeadline(deadline);
     }
 
+    public com.cityfix.backend.model.enums.ManagementLevel getManagementLevel() {
+        return (ticketAssessment != null && ticketAssessment.getManagementLevel() != null)
+                ? ticketAssessment.getManagementLevel()
+                : com.cityfix.backend.model.enums.ManagementLevel.WARD;
+    }
+
+    public void setManagementLevel(com.cityfix.backend.model.enums.ManagementLevel managementLevel) {
+        ensureTicketAssessment().setManagementLevel(
+                managementLevel != null ? managementLevel : com.cityfix.backend.model.enums.ManagementLevel.WARD
+        );
+    }
+
+    public UUID getJurisdictionZoneId() {
+        return ticketAssessment != null ? ticketAssessment.getJurisdictionZoneId() : null;
+    }
+
+    public void setJurisdictionZoneId(UUID jurisdictionZoneId) {
+        ensureTicketAssessment().setJurisdictionZoneId(jurisdictionZoneId);
+    }
+
     public List<ReportImage> getReportImages() {
         return this.images;
     }
@@ -244,6 +264,18 @@ public class Ticket {
 
         public TicketBuilder location(Point location) {
             ensureBuilderLocation().setLocation(location);
+            return this;
+        }
+
+        public TicketBuilder managementLevel(com.cityfix.backend.model.enums.ManagementLevel managementLevel) {
+            ensureBuilderAssessment().setManagementLevel(
+                    managementLevel != null ? managementLevel : com.cityfix.backend.model.enums.ManagementLevel.WARD
+            );
+            return this;
+        }
+
+        public TicketBuilder jurisdictionZoneId(UUID jurisdictionZoneId) {
+            ensureBuilderAssessment().setJurisdictionZoneId(jurisdictionZoneId);
             return this;
         }
 

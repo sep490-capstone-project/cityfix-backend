@@ -24,6 +24,7 @@ public class AdminUserResponse {
     private String address;
     private String roleName;
     private UUID roleId;
+    private ManagementLevel managementLevel;
     private UUID departmentId;
     private List<DepartmentSummaryResponse> departments;
     private Boolean isAvailable;

@@ -216,6 +216,15 @@ public class DepartmentServiceImpl implements DepartmentService {
                     throw new AppException(ErrorCode.INVALID_REQUEST);
                 }
 
+                if ("MANAGER".equals(roleName)
+                        && department.getManagementLevel() == ManagementLevel.CITY
+                        && user.getManagementLevel() != ManagementLevel.CITY) {
+                    throw new AppException(
+                            ErrorCode.VALIDATION_ERROR,
+                            "Quản lý cấp Phường (WARD) không thể được gán vào phòng ban cấp Thành phố (CITY)"
+                    );
+                }
+
                 if (!userDepartmentRepository.existsByUserUserIdAndDepartmentDepartmentId(userId, departmentId)) {
                     usersToAdd.add(user);
                     if ("STAFF".equals(roleName) && user.getStatus() == UserStatus.ACTIVE) {
