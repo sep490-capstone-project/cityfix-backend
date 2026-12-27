@@ -17,31 +17,35 @@ import java.util.UUID;
 public interface RoutingRuleRepository extends JpaRepository<RoutingRule, UUID>, JpaSpecificationExecutor<RoutingRule> {
 
     @Override
-    @EntityGraph(attributePaths = {"department", "category"})
+    @EntityGraph(attributePaths = {"department", "category", "zone"})
     Page<RoutingRule> findAll(Specification<RoutingRule> spec, Pageable pageable);
 
     boolean existsByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(UUID categoryId, String province, String ward);
 
     boolean existsByCategoryCategoryIdAndProvinceAndWardAndRuleIdNotAndIsDeletedFalse(UUID categoryId, String province, String ward, UUID ruleId);
 
-    @EntityGraph(attributePaths = {"department", "category"})
+    boolean existsByCategoryCategoryIdAndZoneZoneIdAndIsDeletedFalse(UUID categoryId, UUID zoneId);
+
+    boolean existsByCategoryCategoryIdAndZoneZoneIdAndRuleIdNotAndIsDeletedFalse(UUID categoryId, UUID zoneId, UUID ruleId);
+
+    @EntityGraph(attributePaths = {"department", "category", "zone"})
     Optional<RoutingRule> findByRuleIdAndIsDeletedFalse(UUID ruleId);
 
     Optional<RoutingRule> findByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(UUID categoryId, String province, String ward);
 
-    @EntityGraph(attributePaths = {"department", "category"})
+    @EntityGraph(attributePaths = {"department", "category", "zone"})
     List<RoutingRule> findByDepartmentDepartmentIdAndIsDeletedFalse(UUID departmentId);
 
-    @EntityGraph(attributePaths = {"department", "category"})
+    @EntityGraph(attributePaths = {"department", "category", "zone"})
     Page<RoutingRule> findByDepartmentDepartmentIdAndIsDeletedFalse(UUID departmentId, Pageable pageable);
     
-    @EntityGraph(attributePaths = {"department", "category"})
+    @EntityGraph(attributePaths = {"department", "category", "zone"})
     List<RoutingRule> findByCategoryCategoryIdAndIsDeletedFalse(UUID categoryId);
 
-    @EntityGraph(attributePaths = {"department", "category"})
+    @EntityGraph(attributePaths = {"department", "category", "zone"})
     List<RoutingRule> findByCategoryCategoryIdInAndIsDeletedFalse(java.util.Collection<UUID> categoryIds);
 
-    @EntityGraph(attributePaths = {"department", "category"})
+    @EntityGraph(attributePaths = {"department", "category", "zone"})
     List<RoutingRule> findByIsDeletedFalse();
 
     long countByIsDeletedFalse();
