@@ -146,6 +146,58 @@ class ManagerDepartmentAccessValidatorTest {
     }
 
     @Test
+    @DisplayName("validateTicketAccess_initiatedTicketWithSpecificZoneRule_isolatesSpecificManagerFromGeneralManager")
+    void validateTicketAccess_initiatedTicketWithSpecificZoneRule_isolatesSpecificManagerFromGeneralManager() {
+        UUID categoryId = UUID.randomUUID();
+        UUID kcncZoneId = UUID.randomUUID();
+        Category category = Category.builder().categoryId(categoryId).name("Cây xanh").build();
+        SubCategory subCat = SubCategory.builder().subCategoryId(UUID.randomUUID()).category(category).build();
+        com.cityfix.backend.model.entity.JurisdictionZone kcncZone = com.cityfix.backend.model.entity.JurisdictionZone.builder().zoneId(kcncZoneId).name("KCNC").isActive(true).build();
+
+        Department deptSpecific = Department.builder()
+                .departmentId(deptA.getDepartmentId())
+                .name("Ban quản lý KCNC")
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.THIRD_PARTY)
+                .build();
+        Department deptGeneral = Department.builder()
+                .departmentId(deptC.getDepartmentId())
+                .name("Đơn vị bên thứ 3 chung")
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.THIRD_PARTY)
+                .build();
+
+        Ticket initiatedKcncTicket = Ticket.builder()
+                .ticketId(UUID.randomUUID())
+                .status(TicketStatus.INITIATED)
+                .address("Đường D1, Phường Tăng Nhơn Phú, TP. Hồ Chí Minh")
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.THIRD_PARTY)
+                .jurisdictionZoneId(kcncZoneId)
+                .build();
+        initiatedKcncTicket.setSubCategories(List.of(TicketSubCategory.builder().ticket(initiatedKcncTicket).subCategory(subCat).build()));
+
+        RoutingRule specificRule = RoutingRule.builder()
+                .ruleId(UUID.randomUUID()).department(deptSpecific).category(category).zone(kcncZone)
+                .province("Hồ Chí Minh").ward("Tăng Nhơn Phú").build();
+        RoutingRule generalRule = RoutingRule.builder()
+                .ruleId(UUID.randomUUID()).department(deptGeneral).category(category).zone(null)
+                .province("Hồ Chí Minh").ward("Tăng Nhơn Phú").build();
+
+        when(userDepartmentRepository.findDepartmentsByUserId(managerA.getUserId())).thenReturn(List.of(deptSpecific));
+        when(userDepartmentRepository.findDepartmentsByUserId(managerC.getUserId())).thenReturn(List.of(deptGeneral));
+        when(ticketStepRepository.findByTicketTicketId(initiatedKcncTicket.getTicketId())).thenReturn(Collections.emptyList());
+        when(routingRuleRepository.findByCategoryCategoryIdInAndIsDeletedFalse(Set.of(categoryId)))
+                .thenReturn(List.of(specificRule, generalRule));
+
+        // Manager A (gắn rule riêng cho KCNC) truy cập được vé KCNC
+        validator.validateTicketAccess(managerA, initiatedKcncTicket);
+
+        // Manager C (chỉ có rule chung zone == null) bị chặn không thấy/duyệt nhầm vé KCNC đã có rule riêng
+        assertThatThrownBy(() -> validator.validateTicketAccess(managerC, initiatedKcncTicket))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.FORBIDDEN);
+    }
+
+    @Test
     @DisplayName("validateTicketAccess_ticketHasStepInManagerDept_succeeds")
     void validateTicketAccess_ticketHasStepInManagerDept_succeeds() {
         UUID ticketId = UUID.randomUUID();

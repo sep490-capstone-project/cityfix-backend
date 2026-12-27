@@ -8,10 +8,15 @@ import com.cityfix.backend.model.dto.request.UpdateRoutingRuleRequest;
 import com.cityfix.backend.model.dto.response.RoutingRuleResponse;
 import com.cityfix.backend.model.entity.Category;
 import com.cityfix.backend.model.entity.Department;
+import com.cityfix.backend.model.entity.JurisdictionZone;
 import com.cityfix.backend.model.entity.RoutingRule;
+import com.cityfix.backend.model.entity.ZoneCategoryJurisdiction;
+import com.cityfix.backend.model.enums.ManagementLevel;
 import com.cityfix.backend.repository.CategoryRepository;
 import com.cityfix.backend.repository.DepartmentRepository;
+import com.cityfix.backend.repository.JurisdictionZoneRepository;
 import com.cityfix.backend.repository.RoutingRuleRepository;
+import com.cityfix.backend.repository.ZoneCategoryJurisdictionRepository;
 import com.cityfix.backend.service.RoutingRuleService;
 import jakarta.persistence.criteria.Predicate;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +39,8 @@ public class RoutingRuleServiceImpl implements RoutingRuleService {
     private final RoutingRuleRepository routingRuleRepository;
     private final DepartmentRepository departmentRepository;
     private final CategoryRepository categoryRepository;
+    private final JurisdictionZoneRepository jurisdictionZoneRepository;
+    private final ZoneCategoryJurisdictionRepository zoneCategoryJurisdictionRepository;
     private final RoutingRuleMapper routingRuleMapper;
 
     private Department resolveActiveDepartment(UUID departmentId) {
@@ -81,21 +88,75 @@ public class RoutingRuleServiceImpl implements RoutingRuleService {
         return cleaned.replaceAll("\\s+", " ").trim().toLowerCase();
     }
 
-    private boolean hasOverlappingActiveRule(UUID categoryId, String province, String ward, UUID excludeRuleId) {
+    private JurisdictionZone resolveAndValidateZone(UUID zoneId, UUID categoryId, Department department) {
+        if (zoneId == null) {
+            return null;
+        }
+        JurisdictionZone zone = jurisdictionZoneRepository.findByZoneIdAndIsDeletedFalse(zoneId)
+                .filter(JurisdictionZone::isActive)
+                .orElseThrow(() -> new AppException(ErrorCode.JURISDICTION_ZONE_NOT_FOUND));
+
+        ZoneCategoryJurisdiction zcj = zoneCategoryJurisdictionRepository
+                .findByZone_ZoneIdAndCategory_CategoryIdAndIsDeletedFalseAndIsActiveTrue(zoneId, categoryId)
+                .orElseThrow(() -> new AppException(ErrorCode.ZONE_CATEGORY_JURISDICTION_NOT_FOUND));
+
+        ManagementLevel deptLevel = (department != null && department.getManagementLevel() != null)
+                ? department.getManagementLevel()
+                : ManagementLevel.WARD;
+        if (zcj.getManagementLevel() != deptLevel) {
+            throw new AppException(ErrorCode.ROUTING_RULE_LEVEL_MISMATCH);
+        }
+        return zone;
+    }
+
+    private ManagementLevel resolveDepartmentLevel(Department department) {
+        return (department != null && department.getManagementLevel() != null)
+                ? department.getManagementLevel()
+                : ManagementLevel.WARD;
+    }
+
+    private boolean hasOverlappingActiveRule(
+            UUID categoryId,
+            ManagementLevel departmentLevel,
+            UUID zoneId,
+            String province,
+            String ward,
+            UUID excludeRuleId
+    ) {
         if (categoryId == null) {
             return false;
         }
+        if (zoneId != null) {
+            boolean existsByZone = excludeRuleId == null
+                    ? routingRuleRepository.existsByCategoryCategoryIdAndZoneZoneIdAndIsDeletedFalse(categoryId, zoneId)
+                    : routingRuleRepository.existsByCategoryCategoryIdAndZoneZoneIdAndRuleIdNotAndIsDeletedFalse(categoryId, zoneId, excludeRuleId);
+            if (existsByZone) {
+                return true;
+            }
+        }
+
         List<RoutingRule> existingRules = routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(categoryId);
         if (existingRules == null || existingRules.isEmpty()) {
             return false;
         }
+
+        if (zoneId != null) {
+            return existingRules.stream()
+                    .filter(Objects::nonNull)
+                    .filter(r -> !r.isDeleted())
+                    .filter(r -> excludeRuleId == null || !Objects.equals(r.getRuleId(), excludeRuleId))
+                    .anyMatch(r -> r.getZone() != null && Objects.equals(zoneId, r.getZone().getZoneId()));
+        }
+
         String normProvince = normalizeLocationName(province, "PROVINCE");
         String normWard = normalizeLocationName(ward, "WARD");
 
         return existingRules.stream()
                 .filter(Objects::nonNull)
                 .filter(r -> !r.isDeleted())
+                .filter(r -> r.getZone() == null)
                 .filter(r -> excludeRuleId == null || !Objects.equals(r.getRuleId(), excludeRuleId))
+                .filter(r -> resolveDepartmentLevel(r.getDepartment()) == departmentLevel)
                 .anyMatch(r -> {
                     String rProvince = normalizeLocationName(r.getProvince(), "PROVINCE");
                     String rWard = normalizeLocationName(r.getWard(), "WARD");
@@ -108,10 +169,16 @@ public class RoutingRuleServiceImpl implements RoutingRuleService {
     public RoutingRuleResponse createRoutingRule(CreateRoutingRuleRequest request) {
         Department department = resolveActiveDepartment(request.departmentId());
         Category category = resolveActiveCategory(request.categoryId());
+        JurisdictionZone zone = resolveAndValidateZone(request.zoneId(), category.getCategoryId(), department);
 
-        boolean exists = routingRuleRepository.existsByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(
-                request.categoryId(), request.province(), request.ward())
-                || hasOverlappingActiveRule(request.categoryId(), request.province(), request.ward(), null);
+        boolean exists = hasOverlappingActiveRule(
+                request.categoryId(),
+                resolveDepartmentLevel(department),
+                request.zoneId(),
+                request.province(),
+                request.ward(),
+                null
+        );
         if (exists) {
             throw new AppException(ErrorCode.ROUTING_RULE_CONFLICT);
         }
@@ -119,6 +186,7 @@ public class RoutingRuleServiceImpl implements RoutingRuleService {
         RoutingRule routingRule = routingRuleMapper.toEntity(request);
         routingRule.setDepartment(department);
         routingRule.setCategory(category);
+        routingRule.setZone(zone);
 
         RoutingRule savedRule = routingRuleRepository.save(routingRule);
         return routingRuleMapper.toResponse(savedRule);
@@ -147,12 +215,18 @@ public class RoutingRuleServiceImpl implements RoutingRuleService {
         }
 
         UUID targetCategoryId = category != null ? category.getCategoryId() : null;
+        JurisdictionZone targetZone = resolveAndValidateZone(request.zoneId(), targetCategoryId, department);
         String targetProvince = request.province() != null ? request.province() : routingRule.getProvince();
         String targetWard = request.ward() != null ? request.ward() : routingRule.getWard();
 
-        boolean conflict = routingRuleRepository.existsByCategoryCategoryIdAndProvinceAndWardAndRuleIdNotAndIsDeletedFalse(
-                targetCategoryId, targetProvince, targetWard, id)
-                || hasOverlappingActiveRule(targetCategoryId, targetProvince, targetWard, id);
+        boolean conflict = hasOverlappingActiveRule(
+                targetCategoryId,
+                resolveDepartmentLevel(department),
+                request.zoneId(),
+                targetProvince,
+                targetWard,
+                id
+        );
         if (conflict) {
             throw new AppException(ErrorCode.ROUTING_RULE_CONFLICT);
         }
@@ -160,6 +234,7 @@ public class RoutingRuleServiceImpl implements RoutingRuleService {
         routingRuleMapper.updateEntityFromRequest(request, routingRule);
         routingRule.setDepartment(department);
         routingRule.setCategory(category);
+        routingRule.setZone(targetZone);
 
         RoutingRule updatedRule = routingRuleRepository.save(routingRule);
         return routingRuleMapper.toResponse(updatedRule);

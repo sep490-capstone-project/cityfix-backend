@@ -27,6 +27,10 @@ public class RoutingRule extends BaseEntity {
     @JoinColumn(name = "category_id")
     private Category category;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "zone_id")
+    private JurisdictionZone zone;
+
     @Column(length = 255)
     private String province;
 

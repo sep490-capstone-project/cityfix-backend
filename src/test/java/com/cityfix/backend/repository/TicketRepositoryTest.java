@@ -298,7 +298,7 @@ class TicketRepositoryTest {
         org.springframework.data.jpa.repository.EntityGraph eg =
                 method.getAnnotation(org.springframework.data.jpa.repository.EntityGraph.class);
         assertThat(eg).isNotNull();
-        assertThat(eg.attributePaths()).containsExactlyInAnyOrder("department", "category");
+        assertThat(eg.attributePaths()).containsExactlyInAnyOrder("department", "category", "zone");
     }
 
     @Test

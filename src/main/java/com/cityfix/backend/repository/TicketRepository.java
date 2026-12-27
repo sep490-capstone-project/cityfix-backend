@@ -189,24 +189,41 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
                 AND rr.department.departmentId IN :departmentIds
                 AND rr.isDeleted = false
                 AND (
-                    rr.province IS NULL OR TRIM(rr.province) = ''
+                    (rr.zone IS NOT NULL AND ta.jurisdictionZoneId = rr.zone.zoneId)
                     OR (
-                        tl.address IS NOT NULL
-                        AND LOWER(tl.address) LIKE CONCAT(
-                            '%',
-                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
-                            '%'
+                        rr.zone IS NULL
+                        AND (
+                            rr.province IS NULL OR TRIM(rr.province) = ''
+                            OR (
+                                tl.address IS NOT NULL
+                                AND LOWER(tl.address) LIKE CONCAT(
+                                    '%',
+                                    TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
+                                    '%'
+                                )
+                            )
                         )
-                    )
-                )
-                AND (
-                    rr.ward IS NULL OR TRIM(rr.ward) = ''
-                    OR (
-                        tl.address IS NOT NULL
-                        AND LOWER(tl.address) LIKE CONCAT(
-                            '%',
-                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'xã ', ''), 'p.', ''), 'tt.', '')),
-                            '%'
+                        AND (
+                            rr.ward IS NULL OR TRIM(rr.ward) = ''
+                            OR (
+                                tl.address IS NOT NULL
+                                AND LOWER(tl.address) LIKE CONCAT(
+                                    '%',
+                                    TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'xã ', ''), 'p.', ''), 'tt.', '')),
+                                    '%'
+                                )
+                            )
+                        )
+                        AND (
+                            ta.jurisdictionZoneId IS NULL
+                            OR NOT EXISTS (
+                                SELECT 1 FROM RoutingRule rrSpec
+                                WHERE rrSpec.isDeleted = false
+                                  AND rrSpec.category = rr.category
+                                  AND rrSpec.zone IS NOT NULL
+                                  AND rrSpec.zone.zoneId = ta.jurisdictionZoneId
+                                  AND rrSpec.department.managementLevel = ta.managementLevel
+                            )
                         )
                     )
                 )
@@ -225,24 +242,41 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
                 AND rr.department.departmentId IN :departmentIds
                 AND rr.isDeleted = false
                 AND (
-                    rr.province IS NULL OR TRIM(rr.province) = ''
+                    (rr.zone IS NOT NULL AND ta.jurisdictionZoneId = rr.zone.zoneId)
                     OR (
-                        tl.address IS NOT NULL
-                        AND LOWER(tl.address) LIKE CONCAT(
-                            '%',
-                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
-                            '%'
+                        rr.zone IS NULL
+                        AND (
+                            rr.province IS NULL OR TRIM(rr.province) = ''
+                            OR (
+                                tl.address IS NOT NULL
+                                AND LOWER(tl.address) LIKE CONCAT(
+                                    '%',
+                                    TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
+                                    '%'
+                                )
+                            )
                         )
-                    )
-                )
-                AND (
-                    rr.ward IS NULL OR TRIM(rr.ward) = ''
-                    OR (
-                        tl.address IS NOT NULL
-                        AND LOWER(tl.address) LIKE CONCAT(
-                            '%',
-                            TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'xã ', ''), 'p.', ''), 'tt.', '')),
-                            '%'
+                        AND (
+                            rr.ward IS NULL OR TRIM(rr.ward) = ''
+                            OR (
+                                tl.address IS NOT NULL
+                                AND LOWER(tl.address) LIKE CONCAT(
+                                    '%',
+                                    TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'xã ', ''), 'p.', ''), 'tt.', '')),
+                                    '%'
+                                )
+                            )
+                        )
+                        AND (
+                            ta.jurisdictionZoneId IS NULL
+                            OR NOT EXISTS (
+                                SELECT 1 FROM RoutingRule rrSpec
+                                WHERE rrSpec.isDeleted = false
+                                  AND rrSpec.category = rr.category
+                                  AND rrSpec.zone IS NOT NULL
+                                  AND rrSpec.zone.zoneId = ta.jurisdictionZoneId
+                                  AND rrSpec.department.managementLevel = ta.managementLevel
+                            )
                         )
                     )
                 )
@@ -415,24 +449,41 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
                       AND rr.department.departmentId = :departmentId
                       AND rr.isDeleted = false
                       AND (
-                          rr.province IS NULL OR TRIM(rr.province) = ''
+                          (rr.zone IS NOT NULL AND ta.jurisdictionZoneId = rr.zone.zoneId)
                           OR (
-                              tl.address IS NOT NULL
-                              AND LOWER(tl.address) LIKE CONCAT(
-                                  '%',
-                                  TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
-                                  '%'
+                              rr.zone IS NULL
+                              AND (
+                                  rr.province IS NULL OR TRIM(rr.province) = ''
+                                  OR (
+                                      tl.address IS NOT NULL
+                                      AND LOWER(tl.address) LIKE CONCAT(
+                                          '%',
+                                          TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
+                                          '%'
+                                      )
+                                  )
                               )
-                          )
-                      )
-                      AND (
-                          rr.ward IS NULL OR TRIM(rr.ward) = ''
-                          OR (
-                              tl.address IS NOT NULL
-                              AND LOWER(tl.address) LIKE CONCAT(
-                                  '%',
-                                  TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'xã ', ''), 'p.', ''), 'tt.', '')),
-                                  '%'
+                              AND (
+                                  rr.ward IS NULL OR TRIM(rr.ward) = ''
+                                  OR (
+                                      tl.address IS NOT NULL
+                                      AND LOWER(tl.address) LIKE CONCAT(
+                                          '%',
+                                          TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'xã ', ''), 'p.', ''), 'tt.', '')),
+                                          '%'
+                                      )
+                                  )
+                              )
+                              AND (
+                                  ta.jurisdictionZoneId IS NULL
+                                  OR NOT EXISTS (
+                                      SELECT 1 FROM RoutingRule rrSpec
+                                      WHERE rrSpec.isDeleted = false
+                                        AND rrSpec.category = rr.category
+                                        AND rrSpec.zone IS NOT NULL
+                                        AND rrSpec.zone.zoneId = ta.jurisdictionZoneId
+                                        AND rrSpec.department.managementLevel = ta.managementLevel
+                                  )
                               )
                           )
                       )
@@ -474,24 +525,41 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecif
                       AND rr.department.departmentId = :departmentId
                       AND rr.isDeleted = false
                       AND (
-                          rr.province IS NULL OR TRIM(rr.province) = ''
+                          (rr.zone IS NOT NULL AND ta.jurisdictionZoneId = rr.zone.zoneId)
                           OR (
-                              tl.address IS NOT NULL
-                              AND LOWER(tl.address) LIKE CONCAT(
-                                  '%',
-                                  TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
-                                  '%'
+                              rr.zone IS NULL
+                              AND (
+                                  rr.province IS NULL OR TRIM(rr.province) = ''
+                                  OR (
+                                      tl.address IS NOT NULL
+                                      AND LOWER(tl.address) LIKE CONCAT(
+                                          '%',
+                                          TRIM(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.province)), 'thành phố ', ''), 'tỉnh ', ''), 'tp.', ''), 'tp ', '')),
+                                          '%'
+                                      )
+                                  )
                               )
-                          )
-                      )
-                      AND (
-                          rr.ward IS NULL OR TRIM(rr.ward) = ''
-                          OR (
-                              tl.address IS NOT NULL
-                              AND LOWER(tl.address) LIKE CONCAT(
-                                  '%',
-                                  TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'xã ', ''), 'p.', ''), 'tt.', '')),
-                                  '%'
+                              AND (
+                                  rr.ward IS NULL OR TRIM(rr.ward) = ''
+                                  OR (
+                                      tl.address IS NOT NULL
+                                      AND LOWER(tl.address) LIKE CONCAT(
+                                          '%',
+                                          TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(rr.ward)), 'phường ', ''), 'thị trấn ', ''), 'xã ', ''), 'p.', ''), 'tt.', '')),
+                                          '%'
+                                      )
+                                  )
+                              )
+                              AND (
+                                  ta.jurisdictionZoneId IS NULL
+                                  OR NOT EXISTS (
+                                      SELECT 1 FROM RoutingRule rrSpec
+                                      WHERE rrSpec.isDeleted = false
+                                        AND rrSpec.category = rr.category
+                                        AND rrSpec.zone IS NOT NULL
+                                        AND rrSpec.zone.zoneId = ta.jurisdictionZoneId
+                                        AND rrSpec.department.managementLevel = ta.managementLevel
+                                  )
                               )
                           )
                       )

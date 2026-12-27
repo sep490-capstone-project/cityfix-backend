@@ -50,6 +50,12 @@ class RoutingRuleServiceTest {
     private CategoryRepository categoryRepository;
 
     @Mock
+    private com.cityfix.backend.repository.JurisdictionZoneRepository jurisdictionZoneRepository;
+
+    @Mock
+    private com.cityfix.backend.repository.ZoneCategoryJurisdictionRepository zoneCategoryJurisdictionRepository;
+
+    @Mock
     private RoutingRuleMapper routingRuleMapper;
 
     @InjectMocks
@@ -121,8 +127,7 @@ class RoutingRuleServiceTest {
     void createRoutingRule_validData_returnsRoutingRuleResponse() {
         when(departmentRepository.findById(departmentId)).thenReturn(Optional.of(mockDepartment));
         when(categoryRepository.findById(categoryId)).thenReturn(Optional.of(mockCategory));
-        when(routingRuleRepository.existsByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(
-                categoryId, createRequest.province(), createRequest.ward())).thenReturn(false);
+        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(categoryId)).thenReturn(List.of());
         when(routingRuleMapper.toEntity(createRequest)).thenReturn(mockRule);
         when(routingRuleRepository.save(any(RoutingRule.class))).thenReturn(mockRule);
         when(routingRuleMapper.toResponse(mockRule)).thenReturn(mockResponse);
@@ -141,8 +146,7 @@ class RoutingRuleServiceTest {
     void createRoutingRule_duplicateRule_throwsRoutingRuleConflictException() {
         when(departmentRepository.findById(departmentId)).thenReturn(Optional.of(mockDepartment));
         when(categoryRepository.findById(categoryId)).thenReturn(Optional.of(mockCategory));
-        when(routingRuleRepository.existsByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(
-                categoryId, createRequest.province(), createRequest.ward())).thenReturn(true);
+        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(categoryId)).thenReturn(List.of(mockRule));
 
         assertThatThrownBy(() -> routingRuleService.createRoutingRule(createRequest))
                 .isInstanceOf(AppException.class)
@@ -194,8 +198,6 @@ class RoutingRuleServiceTest {
     @DisplayName("updateRoutingRule_validData_returnsUpdatedRoutingRuleResponse")
     void updateRoutingRule_validData_returnsUpdatedRoutingRuleResponse() {
         when(routingRuleRepository.findByRuleIdAndIsDeletedFalse(ruleId)).thenReturn(Optional.of(mockRule));
-        when(routingRuleRepository.existsByCategoryCategoryIdAndProvinceAndWardAndRuleIdNotAndIsDeletedFalse(
-                categoryId, updateRequest.province(), updateRequest.ward(), ruleId)).thenReturn(false);
         when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(categoryId)).thenReturn(List.of(mockRule));
         when(routingRuleRepository.save(mockRule)).thenReturn(mockRule);
         when(routingRuleMapper.toResponse(mockRule)).thenReturn(mockResponse);
@@ -223,9 +225,15 @@ class RoutingRuleServiceTest {
     @Test
     @DisplayName("updateRoutingRule_conflictingScope_throwsRoutingRuleConflictException")
     void updateRoutingRule_conflictingScope_throwsRoutingRuleConflictException() {
+        RoutingRule otherSameScopeRule = RoutingRule.builder()
+                .ruleId(UUID.randomUUID())
+                .department(mockDepartment)
+                .category(mockCategory)
+                .province("Thành phố Hồ Chí Minh")
+                .ward("Phường Trường Thạnh")
+                .build();
         when(routingRuleRepository.findByRuleIdAndIsDeletedFalse(ruleId)).thenReturn(Optional.of(mockRule));
-        when(routingRuleRepository.existsByCategoryCategoryIdAndProvinceAndWardAndRuleIdNotAndIsDeletedFalse(
-                categoryId, updateRequest.province(), updateRequest.ward(), ruleId)).thenReturn(true);
+        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(categoryId)).thenReturn(List.of(mockRule, otherSameScopeRule));
 
         assertThatThrownBy(() -> routingRuleService.updateRoutingRule(ruleId, updateRequest))
                 .isInstanceOf(AppException.class)
@@ -233,6 +241,122 @@ class RoutingRuleServiceTest {
                 .isEqualTo(ErrorCode.ROUTING_RULE_CONFLICT);
 
         verify(routingRuleRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createRoutingRule_withZoneMatchingLevel_succeedsAndDoesNotConflictWithGeneralRule")
+    void createRoutingRule_withZoneMatchingLevel_succeedsAndDoesNotConflictWithGeneralRule() {
+        UUID zoneId = UUID.randomUUID();
+        Department cityDept = Department.builder()
+                .departmentId(departmentId)
+                .name("Sở Xây dựng TP")
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.CITY)
+                .build();
+        com.cityfix.backend.model.entity.JurisdictionZone zone = com.cityfix.backend.model.entity.JurisdictionZone.builder()
+                .zoneId(zoneId).name("Xa lộ Hà Nội").isActive(true).build();
+        com.cityfix.backend.model.entity.ZoneCategoryJurisdiction zcj = com.cityfix.backend.model.entity.ZoneCategoryJurisdiction.builder()
+                .zone(zone).category(mockCategory)
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.CITY)
+                .priority(20).isActive(true).build();
+
+        CreateRoutingRuleRequest zoneReq = new CreateRoutingRuleRequest(
+                departmentId, categoryId, "Thành phố Hồ Chí Minh", "Phường Long Trường", zoneId
+        );
+        when(departmentRepository.findById(departmentId)).thenReturn(Optional.of(cityDept));
+        when(categoryRepository.findById(categoryId)).thenReturn(Optional.of(mockCategory));
+        when(jurisdictionZoneRepository.findByZoneIdAndIsDeletedFalse(zoneId)).thenReturn(Optional.of(zone));
+        when(zoneCategoryJurisdictionRepository.findByZone_ZoneIdAndCategory_CategoryIdAndIsDeletedFalseAndIsActiveTrue(zoneId, categoryId))
+                .thenReturn(Optional.of(zcj));
+        when(routingRuleRepository.existsByCategoryCategoryIdAndZoneZoneIdAndIsDeletedFalse(categoryId, zoneId)).thenReturn(false);
+        // Rule chung (zone == null) cùng phường vẫn tồn tại -> không được xung đột với rule gắn zoneId cụ thể
+        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(categoryId)).thenReturn(List.of(mockRule));
+        when(routingRuleMapper.toEntity(zoneReq)).thenReturn(RoutingRule.builder().build());
+        when(routingRuleRepository.save(any(RoutingRule.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(routingRuleMapper.toResponse(any(RoutingRule.class))).thenReturn(
+                new RoutingRuleResponse(ruleId, departmentId, "Sở Xây dựng TP", categoryId, "Hạ tầng giao thông",
+                        "Thành phố Hồ Chí Minh", "Phường Long Trường", zoneId, "Xa lộ Hà Nội",
+                        LocalDateTime.now(), LocalDateTime.now())
+        );
+
+        RoutingRuleResponse res = routingRuleService.createRoutingRule(zoneReq);
+
+        assertThat(res.zoneId()).isEqualTo(zoneId);
+        assertThat(res.zoneName()).isEqualTo("Xa lộ Hà Nội");
+        verify(routingRuleRepository).save(argThat(r -> r.getZone() != null && zoneId.equals(r.getZone().getZoneId())));
+    }
+
+    @Test
+    @DisplayName("createRoutingRule_withZoneMismatchedDepartmentLevel_throwsForbiddenLevelMismatch")
+    void createRoutingRule_withZoneMismatchedDepartmentLevel_throwsForbiddenLevelMismatch() {
+        UUID zoneId = UUID.randomUUID();
+        Department wardDept = Department.builder()
+                .departmentId(departmentId).name("Phòng Hạ tầng Phường")
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.WARD).build();
+        com.cityfix.backend.model.entity.JurisdictionZone zone = com.cityfix.backend.model.entity.JurisdictionZone.builder()
+                .zoneId(zoneId).name("Khu Công nghệ cao").isActive(true).build();
+        com.cityfix.backend.model.entity.ZoneCategoryJurisdiction zcj = com.cityfix.backend.model.entity.ZoneCategoryJurisdiction.builder()
+                .zone(zone).category(mockCategory)
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.THIRD_PARTY)
+                .priority(30).isActive(true).build();
+
+        CreateRoutingRuleRequest req = new CreateRoutingRuleRequest(
+                departmentId, categoryId, "Thành phố Hồ Chí Minh", "Phường Tăng Nhơn Phú", zoneId
+        );
+        when(departmentRepository.findById(departmentId)).thenReturn(Optional.of(wardDept));
+        when(categoryRepository.findById(categoryId)).thenReturn(Optional.of(mockCategory));
+        when(jurisdictionZoneRepository.findByZoneIdAndIsDeletedFalse(zoneId)).thenReturn(Optional.of(zone));
+        when(zoneCategoryJurisdictionRepository.findByZone_ZoneIdAndCategory_CategoryIdAndIsDeletedFalseAndIsActiveTrue(zoneId, categoryId))
+                .thenReturn(Optional.of(zcj));
+
+        assertThatThrownBy(() -> routingRuleService.createRoutingRule(req))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.ROUTING_RULE_LEVEL_MISMATCH);
+
+        verify(routingRuleRepository, never()).save(any());
+    }
+
+    @Test
+    @DisplayName("createRoutingRule_withZoneNotConfiguredForCategory_throwsZoneCategoryJurisdictionNotFound")
+    void createRoutingRule_withZoneNotConfiguredForCategory_throwsZoneCategoryJurisdictionNotFound() {
+        UUID zoneId = UUID.randomUUID();
+        com.cityfix.backend.model.entity.JurisdictionZone zone = com.cityfix.backend.model.entity.JurisdictionZone.builder()
+                .zoneId(zoneId).name("Khu vực A").isActive(true).build();
+
+        CreateRoutingRuleRequest req = new CreateRoutingRuleRequest(
+                departmentId, categoryId, "Thành phố Hồ Chí Minh", "Phường Tăng Nhơn Phú", zoneId
+        );
+        when(departmentRepository.findById(departmentId)).thenReturn(Optional.of(mockDepartment));
+        when(categoryRepository.findById(categoryId)).thenReturn(Optional.of(mockCategory));
+        when(jurisdictionZoneRepository.findByZoneIdAndIsDeletedFalse(zoneId)).thenReturn(Optional.of(zone));
+        when(zoneCategoryJurisdictionRepository.findByZone_ZoneIdAndCategory_CategoryIdAndIsDeletedFalseAndIsActiveTrue(zoneId, categoryId))
+                .thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> routingRuleService.createRoutingRule(req))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.ZONE_CATEGORY_JURISDICTION_NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("updateRoutingRule_clearingZoneIdToNull_succeedsAndClearsZone")
+    void updateRoutingRule_clearingZoneIdToNull_succeedsAndClearsZone() {
+        com.cityfix.backend.model.entity.JurisdictionZone oldZone = com.cityfix.backend.model.entity.JurisdictionZone.builder()
+                .zoneId(UUID.randomUUID()).name("Old Zone").isActive(true).build();
+        mockRule.setZone(oldZone);
+
+        UpdateRoutingRuleRequest clearZoneReq = new UpdateRoutingRuleRequest(
+                departmentId, categoryId, "Thành phố Hồ Chí Minh", "Phường Trường Thạnh", null
+        );
+        when(routingRuleRepository.findByRuleIdAndIsDeletedFalse(ruleId)).thenReturn(Optional.of(mockRule));
+        when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(categoryId)).thenReturn(List.of(mockRule));
+        when(routingRuleRepository.save(mockRule)).thenReturn(mockRule);
+        when(routingRuleMapper.toResponse(mockRule)).thenReturn(mockResponse);
+
+        routingRuleService.updateRoutingRule(ruleId, clearZoneReq);
+
+        assertThat(mockRule.getZone()).isNull();
+        verify(routingRuleRepository).save(mockRule);
     }
 
     @Test
@@ -391,8 +515,6 @@ class RoutingRuleServiceTest {
                 "P. Long Trường"
         );
 
-        when(routingRuleRepository.existsByCategoryCategoryIdAndProvinceAndWardAndIsDeletedFalse(
-                categoryId, variantRequest.province(), variantRequest.ward())).thenReturn(false);
         when(routingRuleRepository.findByCategoryCategoryIdAndIsDeletedFalse(categoryId))
                 .thenReturn(List.of(mockRule));
 

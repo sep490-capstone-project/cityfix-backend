@@ -164,6 +164,24 @@ public class ManagerDepartmentAccessValidator {
 
         String rawAddress = ticket.getAddress();
         String lowerAddress = rawAddress != null ? rawAddress.trim().replaceAll("\\s+", " ").toLowerCase() : "";
+        UUID ticketZoneId = ticket.getJurisdictionZoneId();
+        ManagementLevel ticketLevel = ticket.getManagementLevel() != null ? ticket.getManagementLevel() : ManagementLevel.WARD;
+
+        // Xác định các category đã có routing_rule riêng gắn trực tiếp vào ticketZoneId (cùng cấp quản lý)
+        Set<UUID> categoriesWithSpecificZoneRule = new LinkedHashSet<>();
+        if (ticketZoneId != null) {
+            for (RoutingRule r : rules) {
+                if (r == null || r.isDeleted() || r.getZone() == null || r.getCategory() == null || r.getDepartment() == null || r.getDepartment().isDeleted()) {
+                    continue;
+                }
+                ManagementLevel ruleDeptLevel = r.getDepartment().getManagementLevel() != null
+                        ? r.getDepartment().getManagementLevel()
+                        : ManagementLevel.WARD;
+                if (ticketZoneId.equals(r.getZone().getZoneId()) && ruleDeptLevel == ticketLevel) {
+                    categoriesWithSpecificZoneRule.add(r.getCategory().getCategoryId());
+                }
+            }
+        }
 
         for (RoutingRule rule : rules) {
             if (rule == null || rule.isDeleted()) {
@@ -174,6 +192,19 @@ public class ManagerDepartmentAccessValidator {
                 continue;
             }
             if (!managerDeptIds.contains(dept.getDepartmentId())) {
+                continue;
+            }
+
+            if (rule.getZone() != null) {
+                if (ticketZoneId != null && ticketZoneId.equals(rule.getZone().getZoneId())) {
+                    return true;
+                }
+                continue;
+            }
+
+            // Rule chung (zone == null): loại trừ nếu (category, ticketZoneId, ticketLevel) đã có rule riêng
+            UUID ruleCatId = rule.getCategory() != null ? rule.getCategory().getCategoryId() : null;
+            if (ruleCatId != null && categoriesWithSpecificZoneRule.contains(ruleCatId)) {
                 continue;
             }
 

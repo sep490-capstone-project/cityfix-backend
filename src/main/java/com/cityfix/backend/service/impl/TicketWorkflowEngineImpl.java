@@ -692,8 +692,14 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
                     ws, stepSubCategory, categoryId, hasValidLocation, latitude, longitude, gisCache
             );
 
+            UUID resolvedZoneId = null;
+            JurisdictionResolutionResponse gisRes = gisCache.get(categoryId);
+            if (gisRes != null && gisRes.isMatched()) {
+                resolvedZoneId = gisRes.getZoneId();
+            }
+
             Optional<Department> departmentOpt = findMatchingDepartmentByLevel(
-                    categoryId, province, ward, wardResolvedFromGps, rawAddress, effectiveLevel, routingRulesCache
+                    categoryId, resolvedZoneId, province, ward, wardResolvedFromGps, rawAddress, effectiveLevel, routingRulesCache
             );
             if (departmentOpt.isEmpty()) {
                 return WorkflowDispatchPlan.manualReview(
@@ -1164,6 +1170,7 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
 
     private Optional<Department> findMatchingDepartmentByLevel(
             UUID categoryId,
+            UUID resolvedZoneId,
             String province,
             String ward,
             boolean wardResolvedFromGps,
@@ -1182,9 +1189,28 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
                 }
         );
 
-        List<RoutingRule> levelRules = categoryRules.stream()
+        List<RoutingRule> allLevelRules = categoryRules.stream()
                 .filter(r -> r != null && !r.isDeleted() && r.getDepartment() != null && !r.getDepartment().isDeleted())
                 .filter(r -> resolveDepartmentLevel(r.getDepartment()) == targetLevel)
+                .toList();
+        if (allLevelRules.isEmpty()) {
+            return Optional.empty();
+        }
+
+        // Ưu tiên 1 (Specific Zone): nếu bước có resolvedZoneId từ PostGIS, tìm rule riêng gắn zone_id đó trước
+        if (resolvedZoneId != null) {
+            Optional<Department> zoneSpecificMatch = allLevelRules.stream()
+                    .filter(r -> r.getZone() != null && resolvedZoneId.equals(r.getZone().getZoneId()))
+                    .map(RoutingRule::getDepartment)
+                    .findFirst();
+            if (zoneSpecificMatch.isPresent()) {
+                return zoneSpecificMatch;
+            }
+        }
+
+        // Ưu tiên 2 (Administrative Fallback): chỉ tìm trong tập rule chung có zone IS NULL
+        List<RoutingRule> levelRules = allLevelRules.stream()
+                .filter(r -> r.getZone() == null)
                 .toList();
         if (levelRules.isEmpty()) {
             return Optional.empty();
