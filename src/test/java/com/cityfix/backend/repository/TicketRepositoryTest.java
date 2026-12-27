@@ -21,6 +21,7 @@ class TicketRepositoryTest {
         Method method = TicketRepository.class.getMethod(
                 "findInitiatedTicketsByDepartmentIds",
                 Collection.class,
+                Collection.class,
                 Pageable.class
         );
         Query queryAnnotation = method.getAnnotation(Query.class);
@@ -28,6 +29,8 @@ class TicketRepositoryTest {
 
         assertBalancedParentheses(queryAnnotation.value());
         assertBalancedParentheses(queryAnnotation.countQuery());
+        assertThat(queryAnnotation.value()).contains("ta.managementLevel IN :allowedManagementLevels");
+        assertThat(queryAnnotation.countQuery()).contains("ta.managementLevel IN :allowedManagementLevels");
 
         assertContainsNormalizedRoutingRuleMatchers(queryAnnotation.value());
         assertContainsNormalizedRoutingRuleMatchers(queryAnnotation.countQuery());
@@ -41,6 +44,7 @@ class TicketRepositoryTest {
                 UUID.class,
                 Priority.class,
                 TicketStatus.class,
+                Collection.class,
                 Pageable.class
         );
         Query queryAnnotation = method.getAnnotation(Query.class);
@@ -48,6 +52,8 @@ class TicketRepositoryTest {
 
         assertBalancedParentheses(queryAnnotation.value());
         assertBalancedParentheses(queryAnnotation.countQuery());
+        assertThat(queryAnnotation.value()).contains("ta.managementLevel IN :allowedManagementLevels");
+        assertThat(queryAnnotation.countQuery()).contains("ta.managementLevel IN :allowedManagementLevels");
 
         assertContainsNormalizedRoutingRuleMatchers(queryAnnotation.value());
         assertContainsNormalizedRoutingRuleMatchers(queryAnnotation.countQuery());
@@ -107,10 +113,11 @@ class TicketRepositoryTest {
                 .contains("tl.location");
 
         Method resolvedDeptMethod = TicketRepository.class.getMethod(
-                "findResolvedTicketsWithAllStepsResolvedByDepartmentIds", Collection.class, Pageable.class);
+                "findResolvedTicketsWithAllStepsResolvedByDepartmentIds", Collection.class, Collection.class, Pageable.class);
         String resolvedDeptJpql = resolvedDeptMethod.getAnnotation(Query.class).value();
         assertThat(resolvedDeptJpql)
                 .contains("UserDepartment ud")
+                .contains("ta.managementLevel IN :allowedManagementLevels")
                 .doesNotContain("ts.assignee.department");
     }
 

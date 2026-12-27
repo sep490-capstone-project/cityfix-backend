@@ -34,6 +34,10 @@ public class UserProfile {
     @JoinColumn(name = "role_id", nullable = false)
     private Role role;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "management_level", length = 20)
+    private com.cityfix.backend.model.enums.ManagementLevel managementLevel;
+
     @Builder.Default
     @Column(name = "is_available", nullable = false)
     private Boolean isAvailable = true;

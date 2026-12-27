@@ -279,7 +279,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             if (mgrDeptIds.isEmpty()) {
                 throw new AppException(ErrorCode.USER_NOT_IN_DEPARTMENT);
             }
-            tickets = ticketRepository.findInitiatedTicketsByDepartmentIds(mgrDeptIds, pageable);
+            Set<com.cityfix.backend.model.enums.ManagementLevel> allowedLevels =
+                    managerDepartmentAccessValidator.resolveAllowedTicketLevels(currentUser);
+            tickets = ticketRepository.findInitiatedTicketsByDepartmentIds(mgrDeptIds, allowedLevels, pageable);
         }
 
         tickets = hydrateTicketPageSubCategories(tickets, pageable);
@@ -318,8 +320,10 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             targetDeptIds = mgrDeptIds;
         }
 
+        Set<com.cityfix.backend.model.enums.ManagementLevel> allowedLevels =
+                managerDepartmentAccessValidator.resolveAllowedTicketLevels(currentUser);
         Page<Ticket> tickets = hydrateTicketPageSubCategories(
-                ticketRepository.findTicketsByAssigneeDepartmentIds(targetDeptIds, pageable),
+                ticketRepository.findTicketsByAssigneeDepartmentIds(targetDeptIds, allowedLevels, pageable),
                 pageable
         );
 
@@ -386,8 +390,12 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             }
         }
 
+        Set<com.cityfix.backend.model.enums.ManagementLevel> allowedLevels = isMgr
+                ? managerDepartmentAccessValidator.resolveAllowedTicketLevels(currentUser)
+                : EnumSet.allOf(com.cityfix.backend.model.enums.ManagementLevel.class);
+
         Page<Ticket> tickets = hydrateTicketPageSubCategories(
-                ticketRepository.findTicketsByDepartmentAndCriteria(targetDeptId, priority, status, pageable),
+                ticketRepository.findTicketsByDepartmentAndCriteria(targetDeptId, priority, status, allowedLevels, pageable),
                 pageable
         );
         Page<TicketResponse> responses = tickets.map(ticketMapper::toTicketResponse);
@@ -1516,7 +1524,9 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             if (mgrDeptIds.isEmpty()) {
                 throw new AppException(ErrorCode.USER_NOT_IN_DEPARTMENT);
             }
-            tickets = ticketRepository.findResolvedTicketsWithAllStepsResolvedByDepartmentIds(mgrDeptIds, pageable);
+            Set<com.cityfix.backend.model.enums.ManagementLevel> allowedLevels =
+                    managerDepartmentAccessValidator.resolveAllowedTicketLevels(currentUser);
+            tickets = ticketRepository.findResolvedTicketsWithAllStepsResolvedByDepartmentIds(mgrDeptIds, allowedLevels, pageable);
         }
 
         return tickets.map(ticket -> {

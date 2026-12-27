@@ -30,6 +30,8 @@ public class TicketResponse {
     private LocalDateTime createdAt;
     private java.util.List<TicketStepResponse> steps;
     private LocalDateTime deadline;
+    private com.cityfix.backend.model.enums.ManagementLevel managementLevel;
+    private UUID jurisdictionZoneId;
     private UUID departmentId;
     private String departmentName;
     private UUID assigneeId;

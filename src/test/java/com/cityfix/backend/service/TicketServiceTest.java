@@ -500,21 +500,18 @@ class TicketServiceTest {
     }
 
     @Test
-    @DisplayName("createTicket_multiSubCategory_noActiveWorkflow_triggersManualReview")
+    @DisplayName("createTicket_multiSubCategory_alwaysTriggersManualReviewAndBypassesAutoRouting")
     void createTicket_multiSubCategory_triggersManualReviewAndBypassesAutoRouting() {
         UUID subId1 = UUID.randomUUID();
         UUID subId2 = UUID.randomUUID();
         createRequest.setSubCategoryIds(List.of(subId1, subId2));
         createRequest.setPriority(Priority.LOW);
-
         createRequest.setConfidenceScore(95.0);
 
         SubCategory sub1 = SubCategory.builder().subCategoryId(subId1).category(mockCategory).isActive(true).build();
         SubCategory sub2 = SubCategory.builder().subCategoryId(subId2).category(mockCategory).isActive(true).build();
         when(subCategoryRepository.findById(subId1)).thenReturn(Optional.of(sub1));
         when(subCategoryRepository.findById(subId2)).thenReturn(Optional.of(sub2));
-        when(ticketWorkflowEngine.prepareWorkflowDispatchPlan(anyList(), any(), any()))
-                .thenReturn(com.cityfix.backend.model.dto.WorkflowDispatchPlan.manualReview("Chuyển sang duyệt thủ công do chưa có quy trình mẫu đang hoạt động cho tổ hợp sự cố này"));
 
         when(ticketRepository.save(any(Ticket.class))).thenReturn(mockTicket);
         when(ticketMapper.toTicketResponse(any(Ticket.class))).thenReturn(mockResponse);
@@ -522,29 +519,27 @@ class TicketServiceTest {
         TicketResponse result = ticketService.createTicket(createRequest);
 
         assertThat(result).isNotNull();
-        verify(ticketWorkflowEngine).prepareWorkflowDispatchPlan(anyList(), any(), any());
+        // Theo quy tắc V53: có > 1 subCategory luôn rơi về duyệt thủ công (INITIATED), không gọi auto-routing
+        verify(ticketWorkflowEngine, never()).prepareWorkflowDispatchPlan(anyList(), any(), any());
         verify(ticketWorkflowEngine, never()).instantiateWorkflowSteps(any(), any());
         verify(ticketRepository).save(argThat(t -> Boolean.TRUE.equals(t.getNeedsManualReview()) && t.getStatus() == TicketStatus.INITIATED));
     }
 
     @Test
-    @DisplayName("createTicket_multiSubCategory_matchedActiveWorkflow_autoAssignsAndInstantiatesSteps")
+    @DisplayName("createTicket_singleSubCategoryLowConfidenceAbove70_autoAssignsAndInstantiatesSteps")
     void createTicket_multiSubCategory_matchedActiveWorkflow_autoAssignsAndInstantiatesSteps() {
         UUID subId1 = UUID.randomUUID();
-        UUID subId2 = UUID.randomUUID();
-        createRequest.setSubCategoryIds(List.of(subId1, subId2));
+        createRequest.setSubCategoryIds(List.of(subId1));
         createRequest.setPriority(Priority.LOW);
         createRequest.setConfidenceScore(95.0);
 
         SubCategory sub1 = SubCategory.builder().subCategoryId(subId1).category(mockCategory).isActive(true).build();
-        SubCategory sub2 = SubCategory.builder().subCategoryId(subId2).category(mockCategory).isActive(true).build();
         when(subCategoryRepository.findById(subId1)).thenReturn(Optional.of(sub1));
-        when(subCategoryRepository.findById(subId2)).thenReturn(Optional.of(sub2));
 
         Department dept = Department.builder().departmentId(UUID.randomUUID()).name("Đội Cây xanh TP").build();
         User staff = User.builder().userId(UUID.randomUUID()).fullName("Đội 1").build();
         Step step1 = Step.builder().stepId(UUID.randomUUID()).subCategory(sub1).stepName("Bước 1").build();
-        Workflow wf = Workflow.builder().workflowId(UUID.randomUUID()).name("Quy trình liên hợp").isActive(true).build();
+        Workflow wf = Workflow.builder().workflowId(UUID.randomUUID()).name("Quy trình đơn").isActive(true).build();
         WorkflowStep ws1 = WorkflowStep.builder().id(UUID.randomUUID()).workflow(wf).step(step1).orderIndex(1).build();
 
         com.cityfix.backend.model.dto.WorkflowDispatchPlan plan = com.cityfix.backend.model.dto.WorkflowDispatchPlan.matched(

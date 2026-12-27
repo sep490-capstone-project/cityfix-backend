@@ -121,6 +121,14 @@ public class User extends BaseEntity implements Principal {
         ensureUserProfile().setRole(role);
     }
 
+    public com.cityfix.backend.model.enums.ManagementLevel getManagementLevel() {
+        return userProfile != null ? userProfile.getManagementLevel() : null;
+    }
+
+    public void setManagementLevel(com.cityfix.backend.model.enums.ManagementLevel managementLevel) {
+        ensureUserProfile().setManagementLevel(managementLevel);
+    }
+
     public Boolean getIsAvailable() {
         if (userProfile == null || userProfile.getIsAvailable() == null) {
             return Boolean.TRUE;
@@ -253,6 +261,11 @@ public class User extends BaseEntity implements Principal {
 
         public UserBuilder role(Role role) {
             ensureBuilderProfile().setRole(role);
+            return this;
+        }
+
+        public UserBuilder managementLevel(com.cityfix.backend.model.enums.ManagementLevel managementLevel) {
+            ensureBuilderProfile().setManagementLevel(managementLevel);
             return this;
         }
 
