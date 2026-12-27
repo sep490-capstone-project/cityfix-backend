@@ -63,9 +63,12 @@ class ManagerDepartmentAccessValidatorTest {
         deptB = Department.builder().departmentId(UUID.randomUUID()).name("Phòng B").build();
         deptC = Department.builder().departmentId(UUID.randomUUID()).name("Phòng C").build();
 
-        managerA = User.builder().userId(UUID.randomUUID()).email("mgrA@cityfix.vn").department(deptA).build();
-        managerC = User.builder().userId(UUID.randomUUID()).email("mgrC@cityfix.vn").department(deptC).build();
-        managerNoDept = User.builder().userId(UUID.randomUUID()).email("mgrNone@cityfix.vn").build();
+        managerA = User.builder().userId(UUID.randomUUID()).email("mgrA@cityfix.vn")
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.WARD).department(deptA).build();
+        managerC = User.builder().userId(UUID.randomUUID()).email("mgrC@cityfix.vn")
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.WARD).department(deptC).build();
+        managerNoDept = User.builder().userId(UUID.randomUUID()).email("mgrNone@cityfix.vn")
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.WARD).build();
 
         staffA = User.builder().userId(UUID.randomUUID()).email("staffA@cityfix.vn").department(deptA).build();
         staffB = User.builder().userId(UUID.randomUUID()).email("staffB@cityfix.vn").department(deptB).build();
@@ -83,6 +86,63 @@ class ManagerDepartmentAccessValidatorTest {
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.USER_NOT_IN_DEPARTMENT);
+    }
+
+    @Test
+    @DisplayName("validateTicketAccess_strictlyIsolatesCityManagerAndWardManagerEvenWhenSharingDepartments")
+    void validateTicketAccess_strictlyIsolatesCityManagerAndWardManagerEvenWhenSharingDepartments() {
+        User cityManager = User.builder()
+                .userId(UUID.randomUUID())
+                .email("cityMgr@cityfix.vn")
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.CITY)
+                .department(deptA)
+                .build();
+
+        Ticket cityTicket = Ticket.builder()
+                .ticketId(UUID.randomUUID())
+                .status(TicketStatus.IN_PROGRESS)
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.CITY)
+                .build();
+        Ticket wardTicket = Ticket.builder()
+                .ticketId(UUID.randomUUID())
+                .status(TicketStatus.IN_PROGRESS)
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.WARD)
+                .build();
+        Ticket thirdPartyTicket = Ticket.builder()
+                .ticketId(UUID.randomUUID())
+                .status(TicketStatus.IN_PROGRESS)
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.THIRD_PARTY)
+                .build();
+
+        TicketStep stepInDeptAForCity = TicketStep.builder().id(UUID.randomUUID()).ticket(cityTicket).assignee(staffA).build();
+        TicketStep stepInDeptAForWard = TicketStep.builder().id(UUID.randomUUID()).ticket(wardTicket).assignee(staffA).build();
+        TicketStep stepInDeptAForThirdParty = TicketStep.builder().id(UUID.randomUUID()).ticket(thirdPartyTicket).assignee(staffA).build();
+
+        when(userDepartmentRepository.findDepartmentsByUserId(cityManager.getUserId())).thenReturn(List.of(deptA));
+        when(userDepartmentRepository.findDepartmentsByUserId(managerA.getUserId())).thenReturn(List.of(deptA));
+        when(userDepartmentRepository.findDepartmentsByUserId(staffA.getUserId())).thenReturn(List.of(deptA));
+        when(ticketStepRepository.findByTicketTicketId(cityTicket.getTicketId())).thenReturn(List.of(stepInDeptAForCity));
+        when(ticketStepRepository.findByTicketTicketId(wardTicket.getTicketId())).thenReturn(List.of(stepInDeptAForWard));
+        when(ticketStepRepository.findByTicketTicketId(thirdPartyTicket.getTicketId())).thenReturn(List.of(stepInDeptAForThirdParty));
+
+        // CITY Manager truy cập được vé CITY (kể cả phối hợp phòng ban WARD), nhưng bị chặn với vé WARD & THIRD_PARTY
+        validator.validateTicketAccess(cityManager, cityTicket);
+        assertThatThrownBy(() -> validator.validateTicketAccess(cityManager, wardTicket))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.FORBIDDEN);
+        assertThatThrownBy(() -> validator.validateTicketAccess(cityManager, thirdPartyTicket))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.FORBIDDEN);
+
+        // WARD Manager truy cập được vé WARD & THIRD_PARTY, nhưng bị chặn với vé CITY dù có bước thuộc phòng ban của mình
+        validator.validateTicketAccess(managerA, wardTicket);
+        validator.validateTicketAccess(managerA, thirdPartyTicket);
+        assertThatThrownBy(() -> validator.validateTicketAccess(managerA, cityTicket))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.FORBIDDEN);
     }
 
     @Test

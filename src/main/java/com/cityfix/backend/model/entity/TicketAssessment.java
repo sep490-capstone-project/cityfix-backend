@@ -43,4 +43,12 @@ public class TicketAssessment {
 
     @Column(name = "deadline")
     private LocalDateTime deadline;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "management_level", nullable = false, length = 20)
+    private com.cityfix.backend.model.enums.ManagementLevel managementLevel = com.cityfix.backend.model.enums.ManagementLevel.WARD;
+
+    @Column(name = "jurisdiction_zone_id")
+    private UUID jurisdictionZoneId;
 }

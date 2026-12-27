@@ -508,8 +508,10 @@ class AdminUserServiceImplTest {
                 .userId(userId)
                 .email("manager@example.com")
                 .role(managerRole)
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.WARD)
                 .status(UserStatus.ACTIVE)
                 .build();
+        req.setManagementLevel(com.cityfix.backend.model.enums.ManagementLevel.WARD);
 
         when(roleRepository.findById(roleId)).thenReturn(Optional.of(managerRole));
         when(userRepository.findByEmailAndIsDeletedFalse("manager@example.com")).thenReturn(Optional.empty());
@@ -523,7 +525,90 @@ class AdminUserServiceImplTest {
 
         assertThat(res).isNotNull();
         assertThat(res.getDepartments()).hasSize(1);
+        assertThat(res.getManagementLevel()).isEqualTo(com.cityfix.backend.model.enums.ManagementLevel.WARD);
         verify(userDepartmentRepository, times(1)).save(any(UserDepartment.class));
+    }
+
+    @Test
+    @DisplayName("createUser_managerWithoutManagementLevelOrThirdParty_throwsValidationError")
+    void createUser_managerWithoutManagementLevelOrThirdParty_throwsValidationError() {
+        Role managerRole = Role.builder().roleId(roleId).roleName("MANAGER").build();
+        when(roleRepository.findById(roleId)).thenReturn(Optional.of(managerRole));
+        when(userRepository.findByEmailAndIsDeletedFalse(anyString())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber(anyString())).thenReturn(Optional.empty());
+
+        AdminUserRequest missingLevel = AdminUserRequest.builder()
+                .email("mgr-missing@cityfix.vn")
+                .password("Password@123")
+                .fullName("Mgr")
+                .phoneNumber("0909000111")
+                .roleId(roleId)
+                .managementLevel(null)
+                .build();
+        assertThatThrownBy(() -> adminUserService.createUser(missingLevel))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(com.cityfix.backend.exception.ErrorCode.VALIDATION_ERROR);
+
+        missingLevel.setManagementLevel(com.cityfix.backend.model.enums.ManagementLevel.THIRD_PARTY);
+        assertThatThrownBy(() -> adminUserService.createUser(missingLevel))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(com.cityfix.backend.exception.ErrorCode.VALIDATION_ERROR);
+    }
+
+    @Test
+    @DisplayName("createUser_nonManagerWithManagementLevel_throwsValidationError")
+    void createUser_nonManagerWithManagementLevel_throwsValidationError() {
+        Role staffRole = Role.builder().roleId(roleId).roleName("STAFF").build();
+        when(roleRepository.findById(roleId)).thenReturn(Optional.of(staffRole));
+        when(userRepository.findByEmailAndIsDeletedFalse(anyString())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber(anyString())).thenReturn(Optional.empty());
+
+        AdminUserRequest staffWithLevel = AdminUserRequest.builder()
+                .email("staff-level@cityfix.vn")
+                .password("Password@123")
+                .fullName("Staff")
+                .phoneNumber("0909000222")
+                .roleId(roleId)
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.WARD)
+                .build();
+        assertThatThrownBy(() -> adminUserService.createUser(staffWithLevel))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(com.cityfix.backend.exception.ErrorCode.VALIDATION_ERROR);
+    }
+
+    @Test
+    @DisplayName("createUser_wardManagerAssignedCityDepartment_throwsValidationError")
+    void createUser_wardManagerAssignedCityDepartment_throwsValidationError() {
+        Role managerRole = Role.builder().roleId(roleId).roleName("MANAGER").build();
+        UUID cityDeptId = UUID.randomUUID();
+        Department cityDept = Department.builder()
+                .departmentId(cityDeptId)
+                .name("Sở Giao thông TP")
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.CITY)
+                .build();
+
+        when(roleRepository.findById(roleId)).thenReturn(Optional.of(managerRole));
+        when(userRepository.findByEmailAndIsDeletedFalse(anyString())).thenReturn(Optional.empty());
+        when(userRepository.findByPhoneNumber(anyString())).thenReturn(Optional.empty());
+        when(departmentRepository.findAllById(any())).thenReturn(List.of(cityDept));
+
+        AdminUserRequest wardMgrWithCityDept = AdminUserRequest.builder()
+                .email("ward-mgr@cityfix.vn")
+                .password("Password@123")
+                .fullName("Ward Mgr")
+                .phoneNumber("0909000333")
+                .roleId(roleId)
+                .managementLevel(com.cityfix.backend.model.enums.ManagementLevel.WARD)
+                .departmentIds(List.of(cityDeptId))
+                .build();
+
+        assertThatThrownBy(() -> adminUserService.createUser(wardMgrWithCityDept))
+                .isInstanceOf(AppException.class)
+                .extracting("errorCode")
+                .isEqualTo(com.cityfix.backend.exception.ErrorCode.VALIDATION_ERROR);
     }
 
     @Test

@@ -57,6 +57,8 @@ public class AdminUserRequest {
     @NotNull(message = "Role ID is required")
     private UUID roleId;
 
+    private com.cityfix.backend.model.enums.ManagementLevel managementLevel; // Bắt buộc WARD/CITY nếu role MANAGER; bắt buộc null nếu role khác
+
     private UUID departmentId; // Optional (legacy / primary department)
     private List<@NotNull(message = "Mã phòng ban không được null") UUID> departmentIds; // Optional (N-N departments)
     private List<@NotNull(message = "Mã chuyên môn không được null") UUID> specialtyIds; // Optional (N-N specialties for STAFF)

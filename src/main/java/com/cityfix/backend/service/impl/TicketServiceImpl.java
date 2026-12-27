@@ -93,6 +93,7 @@ public class TicketServiceImpl implements TicketService {
     private final com.cityfix.backend.service.StaffDeadlineViolationService staffDeadlineViolationService;
     private final com.cityfix.backend.service.StaffAvailabilitySyncService staffAvailabilitySyncService;
     private final com.cityfix.backend.service.StaffTicketQueueService staffTicketQueueService;
+    private final com.cityfix.backend.service.JurisdictionResolutionService jurisdictionResolutionService;
     private final com.cityfix.backend.service.TicketWorkflowEngine ticketWorkflowEngine;
 
     private static final List<String> ALLOWED_IMAGE_MIME_TYPES = List.of(
@@ -252,6 +253,63 @@ public class TicketServiceImpl implements TicketService {
         }
     }
 
+    private record ResolvedTicketJurisdiction(
+            com.cityfix.backend.model.enums.ManagementLevel managementLevel,
+            UUID jurisdictionZoneId
+    ) {}
+
+    private ResolvedTicketJurisdiction resolveTicketJurisdiction(
+            List<SubCategory> subCategories,
+            Double latitude,
+            Double longitude
+    ) {
+        if (jurisdictionResolutionService == null || subCategories == null || subCategories.isEmpty()
+                || latitude == null || longitude == null) {
+            return new ResolvedTicketJurisdiction(com.cityfix.backend.model.enums.ManagementLevel.WARD, null);
+        }
+
+        com.cityfix.backend.model.enums.ManagementLevel highestLevel = com.cityfix.backend.model.enums.ManagementLevel.WARD;
+        UUID winningZoneId = null;
+        int highestRank = 0;
+
+        Set<UUID> seenCategoryIds = new LinkedHashSet<>();
+        for (SubCategory sc : subCategories) {
+            if (sc == null || sc.getCategory() == null || sc.getCategory().getCategoryId() == null) {
+                continue;
+            }
+            UUID categoryId = sc.getCategory().getCategoryId();
+            if (!seenCategoryIds.add(categoryId)) {
+                continue;
+            }
+            com.cityfix.backend.model.dto.response.JurisdictionResolutionResponse res =
+                    jurisdictionResolutionService.resolveJurisdiction(latitude, longitude, categoryId);
+            if (res == null) {
+                continue;
+            }
+            com.cityfix.backend.model.enums.ManagementLevel resolved =
+                    res.getResolvedManagementLevel() != null
+                            ? res.getResolvedManagementLevel()
+                            : com.cityfix.backend.model.enums.ManagementLevel.WARD;
+            int rank = managementLevelRank(resolved);
+            if (rank > highestRank || (rank == highestRank && winningZoneId == null && res.isMatched())) {
+                highestRank = rank;
+                highestLevel = resolved;
+                winningZoneId = res.isMatched() ? res.getZoneId() : null;
+            }
+        }
+        return new ResolvedTicketJurisdiction(highestLevel, winningZoneId);
+    }
+
+    private int managementLevelRank(com.cityfix.backend.model.enums.ManagementLevel level) {
+        if (level == com.cityfix.backend.model.enums.ManagementLevel.CITY) {
+            return 3;
+        }
+        if (level == com.cityfix.backend.model.enums.ManagementLevel.THIRD_PARTY) {
+            return 2;
+        }
+        return 1;
+    }
+
     @Override
     @Transactional
     public TicketResponse createTicket(CreateTicketRequest request) {
@@ -280,14 +338,20 @@ public class TicketServiceImpl implements TicketService {
 
         Point location = geometryFactory.createPoint(new Coordinate(request.getLongitude(), request.getLatitude()));
 
-        boolean isDangerous = (request.getPriority() == com.cityfix.backend.model.enums.Priority.HIGH || request.getPriority() == com.cityfix.backend.model.enums.Priority.MEDIUM);
-        boolean isAiUncertain = (request.getConfidenceScore() != null && request.getConfidenceScore() < 70.0);
-        boolean needsReview = isDangerous || isAiUncertain;
+        // Luôn tra cứu cấp quản lý tổng & phân vùng quyết định từ PostGIS (ưu tiên CITY > THIRD_PARTY > WARD)
+        ResolvedTicketJurisdiction resolvedJurisdiction = resolveTicketJurisdiction(
+                subCategories, request.getLatitude(), request.getLongitude()
+        );
+
+        boolean isMultiSubCategory = subCategories.size() != 1;
+        boolean isDangerous = (request.getPriority() != com.cityfix.backend.model.enums.Priority.LOW);
+        boolean isAiUncertain = (request.getConfidenceScore() == null || request.getConfidenceScore() < 70.0);
+        boolean needsReview = isMultiSubCategory || isDangerous || isAiUncertain;
         boolean finalNeedsReview = needsReview;
 
-        // Auto-Routing Engine (Giai đoạn 4): Khớp Workflow mẫu (đơn & đa SubCategory) + PostGIS Jurisdiction + Smart Dispatch
+        // Auto-Routing Engine: Chỉ chạy khi thỏa đồng thời (1 sub_category + priority LOW + confidence >= 70%)
         WorkflowDispatchPlan workflowPlan = null;
-        if (!finalNeedsReview && !subCategories.isEmpty()) {
+        if (!finalNeedsReview) {
             if (ticketWorkflowEngine != null) {
                 workflowPlan = ticketWorkflowEngine.prepareWorkflowDispatchPlan(
                         subCategories, location, request.getAddress()
@@ -301,6 +365,8 @@ public class TicketServiceImpl implements TicketService {
         TicketStatus initialStatus = finalNeedsReview ? TicketStatus.INITIATED : TicketStatus.ASSIGNED;
 
         Ticket ticket = ticketMapper.toTicket(request, user, location, initialStatus, finalNeedsReview);
+        ticket.setManagementLevel(resolvedJurisdiction.managementLevel());
+        ticket.setJurisdictionZoneId(resolvedJurisdiction.jurisdictionZoneId());
         if (request.getIsAnonymous() != null) {
             ticket.setIsAnonymous(request.getIsAnonymous());
         }
@@ -335,7 +401,7 @@ public class TicketServiceImpl implements TicketService {
         String historyNote;
         if (finalNeedsReview) {
             if (needsReview) {
-                historyNote = "Chuyển sang duyệt thủ công do tính chất nguy hiểm hoặc điểm AI thấp";
+                historyNote = "Chuyển sang duyệt thủ công do có nhiều loại sự cố, mức độ nguy hiểm (MEDIUM/HIGH) hoặc điểm AI dưới 70%";
             } else if (workflowPlan != null && workflowPlan.getFallbackReason() != null && !workflowPlan.getFallbackReason().isBlank()) {
                 historyNote = workflowPlan.getFallbackReason();
             } else {
