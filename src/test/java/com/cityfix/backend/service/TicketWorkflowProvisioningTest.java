@@ -175,6 +175,11 @@ class TicketWorkflowProvisioningTest {
                 .isActive(true)
                 .build();
 
+        stepCutPower.setIsPDF(true);
+        stepCutPower.setIsImage(false);
+        stepCutTree.setIsPDF(false);
+        stepCutTree.setIsImage(true);
+
         WorkflowStep wsPower = WorkflowStep.builder()
                 .id(UUID.randomUUID())
                 .workflow(workflow)
@@ -299,6 +304,8 @@ class TicketWorkflowProvisioningTest {
         TicketStep tsTree = createdSteps.get(1);
 
         assertThat(tsPower.getStepNumber()).isEqualTo(1);
+        assertThat(tsPower.getIsPDF()).isTrue();
+        assertThat(tsPower.getIsImage()).isFalse();
         assertThat(tsPower.getStatus()).isEqualTo(AssignmentStatus.IN_PROGRESS);
         assertThat(tsPower.getStartedAt()).isNotNull();
         assertThat(tsPower.getQueuedAt()).isNull();
@@ -308,6 +315,8 @@ class TicketWorkflowProvisioningTest {
         assertThat(ticket.getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
 
         assertThat(tsTree.getStepNumber()).isEqualTo(2);
+        assertThat(tsTree.getIsPDF()).isFalse();
+        assertThat(tsTree.getIsImage()).isTrue();
         assertThat(tsTree.getStartedAt()).isNull();
         assertThat(tsTree.getDeadline()).isEqualTo(createdAt.plusHours(6));
         assertThat(tsTree.getDependsOn()).containsExactly(tsPower);

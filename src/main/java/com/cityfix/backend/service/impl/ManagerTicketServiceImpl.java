@@ -824,6 +824,8 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 ticketStep.setAssignee(assignee);
                 ticketStep.setStatus(AssignmentStatus.ASSIGNED);
                 ticketStep.setStepNumber(stepNumber);
+                ticketStep.setIsPDF(step != null && Boolean.TRUE.equals(step.getIsPDF()));
+                ticketStep.setIsImage(step != null && Boolean.TRUE.equals(step.getIsImage()));
                 ticketStep.setDeadline(deadline);
                 ticketStep.setNotes(stepReq.getNotes());
                 ticketStep.setUpdatedAt(now);
@@ -839,12 +841,16 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                             .assignee(assignee)
                             .status(AssignmentStatus.ASSIGNED)
                             .stepNumber(stepNumber)
+                            .isPDF(step != null && Boolean.TRUE.equals(step.getIsPDF()))
+                            .isImage(step != null && Boolean.TRUE.equals(step.getIsImage()))
                             .deadline(deadline)
                             .notes(stepReq.getNotes())
                             .dependsOn(new HashSet<>())
                             .build();
                 } else {
                     ticketStep.setStepNumber(stepNumber);
+                    ticketStep.setIsPDF(step != null && Boolean.TRUE.equals(step.getIsPDF()));
+                    ticketStep.setIsImage(step != null && Boolean.TRUE.equals(step.getIsImage()));
                     ticketStep.setDeadline(deadline);
                     ticketStep.setNotes(stepReq.getNotes());
                     if (ticketStep.getDependsOn() == null) {

@@ -108,8 +108,8 @@ class AdditionalTicketStepServiceImplTest {
         staff2 = User.builder().userId(UUID.randomUUID()).email("staff2@cityfix.vn").fullName("Staff 2").role(staffRole).build();
         outsideStaff = User.builder().userId(UUID.randomUUID()).email("outside@cityfix.vn").fullName("Outside Staff").role(staffRole).build();
 
-        stepDef1 = Step.builder().stepId(UUID.randomUUID()).stepName("Khảo sát bổ sung").duration(4).build();
-        stepDef2 = Step.builder().stepId(UUID.randomUUID()).stepName("Gia cố mặt đường").duration(6).build();
+        stepDef1 = Step.builder().stepId(UUID.randomUUID()).stepName("Khảo sát bổ sung").duration(4).isPDF(true).isImage(false).build();
+        stepDef2 = Step.builder().stepId(UUID.randomUUID()).stepName("Gia cố mặt đường").duration(6).isPDF(false).isImage(true).build();
 
         ticket = Ticket.builder()
                 .ticketId(UUID.randomUUID())
@@ -168,6 +168,8 @@ class AdditionalTicketStepServiceImplTest {
                     .id(s.getId()).stepId(s.getStep().getStepId())
                     .createdByManagerId(s.getCreatedByManager().getUserId())
                     .isAdditionalStep(s.isAdditionalStep())
+                    .isPDF(s.getIsPDF())
+                    .isImage(s.getIsImage())
                     .status(s.getStatus()).build();
         });
 
@@ -183,6 +185,8 @@ class AdditionalTicketStepServiceImplTest {
 
         assertThat(response.getStatus()).isEqualTo(AssignmentStatus.ASSIGNED);
         assertThat(response.isAdditionalStep()).isTrue();
+        assertThat(response.getIsPDF()).isTrue();
+        assertThat(response.getIsImage()).isFalse();
         assertThat(response.getCreatedByManagerId()).isEqualTo(managerA.getUserId());
         assertThat(stepB.getDependsOn()).extracting(TicketStep::getId).contains(response.getId());
         verify(managerDepartmentAccessValidator).validateTicketAccess(managerA, ticket);
@@ -350,7 +354,9 @@ class AdditionalTicketStepServiceImplTest {
 
         service.updateAdditionalTicketStep(additionalStep.getId(), req);
 
-        // Đổi stepId -> xóa sub-step cũ và re-clone mới
+        // Đổi stepId -> xóa sub-step cũ, kế thừa lại isPDF/isImage và re-clone mới
+        assertThat(additionalStep.getIsPDF()).isFalse();
+        assertThat(additionalStep.getIsImage()).isTrue();
         verify(ticketStepSubStepRepository).deleteByTicketStep_Id(additionalStep.getId());
         verify(ticketWorkflowEngine).cloneSubStepsForTicketSteps(List.of(additionalStep));
         // Đổi assignee -> sync availability cho cả 2 staff và gửi thông báo

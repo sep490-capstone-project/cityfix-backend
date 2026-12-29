@@ -208,7 +208,8 @@ public class StaffTicketServiceImpl implements StaffTicketService {
                     throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
                 }
 
-                if (stepAcceptanceSubmissionRepository != null
+                if (Boolean.TRUE.equals(targetStep.getIsPDF())
+                        && stepAcceptanceSubmissionRepository != null
                         && !stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
                                 targetStep.getId(),
                                 List.of(
@@ -216,6 +217,12 @@ public class StaffTicketServiceImpl implements StaffTicketService {
                                         com.cityfix.backend.model.enums.StepAcceptanceStatus.APPROVED
                                 ))) {
                     throw new AppException(ErrorCode.STEP_ACCEPTANCE_PDF_REQUIRED);
+                }
+
+                if (Boolean.TRUE.equals(targetStep.getIsImage())
+                        && resolutionEvidenceRepository != null
+                        && !resolutionEvidenceRepository.existsByTicketStep_Id(targetStep.getId())) {
+                    throw new AppException(ErrorCode.EVIDENCE_REQUIRED);
                 }
 
                 targetStep.setStatus(AssignmentStatus.RESOLVED);
@@ -315,6 +322,8 @@ public class StaffTicketServiceImpl implements StaffTicketService {
 
             if (!allResolved) {
                 boolean anyMissingAcceptancePdf = stepAcceptanceSubmissionRepository != null && steps.stream()
+                        .filter(s -> s != null && !s.isDeleted() && s.getStatus() != AssignmentStatus.CANCELLED)
+                        .filter(s -> Boolean.TRUE.equals(s.getIsPDF()))
                         .anyMatch(s -> s.getId() != null
                                 && !stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
                                         s.getId(),
@@ -324,6 +333,14 @@ public class StaffTicketServiceImpl implements StaffTicketService {
                                         )));
                 if (anyMissingAcceptancePdf) {
                     throw new AppException(ErrorCode.STEP_ACCEPTANCE_PDF_REQUIRED);
+                }
+                boolean anyMissingEvidence = resolutionEvidenceRepository != null && steps.stream()
+                        .filter(s -> s != null && !s.isDeleted() && s.getStatus() != AssignmentStatus.CANCELLED)
+                        .filter(s -> Boolean.TRUE.equals(s.getIsImage()))
+                        .anyMatch(s -> s.getId() != null
+                                && !resolutionEvidenceRepository.existsByTicketStep_Id(s.getId()));
+                if (anyMissingEvidence) {
+                    throw new AppException(ErrorCode.EVIDENCE_REQUIRED);
                 }
                 throw new AppException(ErrorCode.INVALID_STATUS_TRANSITION);
             }

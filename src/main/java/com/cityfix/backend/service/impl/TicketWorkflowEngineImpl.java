@@ -809,6 +809,8 @@ public class TicketWorkflowEngineImpl implements TicketWorkflowEngine {
                     .assignee(planned.getAssignee())
                     .status(AssignmentStatus.ASSIGNED)
                     .stepNumber(ws.getOrderIndex())
+                    .isPDF(Boolean.TRUE.equals(masterStep.getIsPDF()))
+                    .isImage(Boolean.TRUE.equals(masterStep.getIsImage()))
                     .startedAt(null)
                     .deadline(stepDeadline)
                     .dependsOn(new HashSet<>())
