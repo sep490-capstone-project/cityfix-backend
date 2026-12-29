@@ -217,6 +217,8 @@ class TicketStepServiceImplTest {
     void updateTicketStepStatus_resolved_withoutEvidence_throwsEvidenceRequired() {
         mockCurrentUser(staffUser);
         step.setStatus(AssignmentStatus.IN_PROGRESS);
+        step.setIsPDF(true);
+        step.setIsImage(false);
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
         when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
                 eq(stepId), anyCollection())).thenReturn(false);
@@ -232,6 +234,8 @@ class TicketStepServiceImplTest {
     void updateTicketStepStatus_resolved_withEvidence_success() {
         mockCurrentUser(staffUser);
         step.setStatus(AssignmentStatus.IN_PROGRESS);
+        step.setIsPDF(true);
+        step.setIsImage(false);
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
         when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
                 eq(stepId), anyCollection())).thenReturn(true);
@@ -246,6 +250,111 @@ class TicketStepServiceImplTest {
         assertThat(step.getStatus()).isEqualTo(AssignmentStatus.RESOLVED);
         assertThat(step.getCompletedAt()).isNotNull();
         verify(ticketWorkflowEngine).handleStepCompletion(stepId);
+        verify(resolutionEvidenceRepository, never()).existsByTicketStep_Id(any());
+    }
+
+    @Test
+    @DisplayName("updateTicketStepStatus_resolved_whenBothFlagsFalseAndChecklistComplete_resolvesImmediately")
+    void updateTicketStepStatus_resolved_whenBothFlagsFalse_resolvesImmediately() {
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        step.setIsPDF(false);
+        step.setIsImage(false);
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
+        when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(stepId)).thenReturn(false);
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        TicketStepResponse mockResponse = TicketStepResponse.builder().id(stepId).status(AssignmentStatus.RESOLVED).build();
+        when(ticketStepMapper.toTicketStepResponse(any(TicketStep.class))).thenReturn(mockResponse);
+
+        TicketStepResponse response = ticketStepService.updateTicketStepStatus(stepId, AssignmentStatus.RESOLVED);
+
+        assertThat(response).isNotNull();
+        assertThat(step.getStatus()).isEqualTo(AssignmentStatus.RESOLVED);
+        verify(stepAcceptanceSubmissionRepository, never()).existsByTicketStep_IdAndStatusInAndIsDeletedFalse(any(), anyCollection());
+        verify(resolutionEvidenceRepository, never()).existsByTicketStep_Id(any());
+        verify(ticketWorkflowEngine).handleStepCompletion(stepId);
+    }
+
+    @Test
+    @DisplayName("updateTicketStepStatus_resolved_whenBothFlagsFalseButChecklistIncomplete_throwsSubStepsIncomplete")
+    void updateTicketStepStatus_resolved_whenBothFlagsFalseButChecklistIncomplete_throwsSubStepsIncomplete() {
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        step.setIsPDF(false);
+        step.setIsImage(false);
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
+        when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(stepId)).thenReturn(true);
+
+        assertThatThrownBy(() -> ticketStepService.updateTicketStepStatus(stepId, AssignmentStatus.RESOLVED))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.SUB_STEPS_INCOMPLETE);
+    }
+
+    @Test
+    @DisplayName("updateTicketStepStatus_resolved_whenIsImageTrueWithoutEvidence_throwsEvidenceRequired")
+    void updateTicketStepStatus_resolved_whenIsImageTrueWithoutEvidence_throwsEvidenceRequired() {
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        step.setIsPDF(false);
+        step.setIsImage(true);
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
+        when(resolutionEvidenceRepository.existsByTicketStep_Id(stepId)).thenReturn(false);
+
+        assertThatThrownBy(() -> ticketStepService.updateTicketStepStatus(stepId, AssignmentStatus.RESOLVED))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.EVIDENCE_REQUIRED);
+        verify(stepAcceptanceSubmissionRepository, never()).existsByTicketStep_IdAndStatusInAndIsDeletedFalse(any(), anyCollection());
+    }
+
+    @Test
+    @DisplayName("updateTicketStepStatus_resolved_whenIsImageTrueWithEvidence_resolvesWithoutPdf")
+    void updateTicketStepStatus_resolved_whenIsImageTrueWithEvidence_resolvesWithoutPdf() {
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        step.setIsPDF(false);
+        step.setIsImage(true);
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
+        when(resolutionEvidenceRepository.existsByTicketStep_Id(stepId)).thenReturn(true);
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(ticketStepMapper.toTicketStepResponse(any(TicketStep.class)))
+                .thenReturn(TicketStepResponse.builder().id(stepId).status(AssignmentStatus.RESOLVED).build());
+
+        TicketStepResponse response = ticketStepService.updateTicketStepStatus(stepId, AssignmentStatus.RESOLVED);
+
+        assertThat(response).isNotNull();
+        assertThat(step.getStatus()).isEqualTo(AssignmentStatus.RESOLVED);
+        verify(stepAcceptanceSubmissionRepository, never()).existsByTicketStep_IdAndStatusInAndIsDeletedFalse(any(), anyCollection());
+        verify(ticketWorkflowEngine).handleStepCompletion(stepId);
+    }
+
+    @Test
+    @DisplayName("updateTicketStepStatus_resolved_whenBothFlagsTrue_requiresBothPdfAndEvidence")
+    void updateTicketStepStatus_resolved_whenBothFlagsTrue_requiresBothPdfAndEvidence() {
+        mockCurrentUser(staffUser);
+        step.setStatus(AssignmentStatus.IN_PROGRESS);
+        step.setIsPDF(true);
+        step.setIsImage(true);
+        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
+        when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
+                eq(stepId), anyCollection())).thenReturn(true);
+        when(resolutionEvidenceRepository.existsByTicketStep_Id(stepId)).thenReturn(false);
+
+        assertThatThrownBy(() -> ticketStepService.updateTicketStepStatus(stepId, AssignmentStatus.RESOLVED))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.EVIDENCE_REQUIRED);
+
+        when(resolutionEvidenceRepository.existsByTicketStep_Id(stepId)).thenReturn(true);
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(ticketStepMapper.toTicketStepResponse(any(TicketStep.class)))
+                .thenReturn(TicketStepResponse.builder().id(stepId).status(AssignmentStatus.RESOLVED).build());
+
+        TicketStepResponse response = ticketStepService.updateTicketStepStatus(stepId, AssignmentStatus.RESOLVED);
+        assertThat(response).isNotNull();
+        assertThat(step.getStatus()).isEqualTo(AssignmentStatus.RESOLVED);
     }
 
     @Test
@@ -327,6 +436,7 @@ class TicketStepServiceImplTest {
     void updateTicketStepStatus_recalculatesTicketDeadline() {
         mockCurrentUser(staffUser);
         step.setStatus(AssignmentStatus.IN_PROGRESS);
+        step.setIsPDF(true);
 
         Ticket ticket = new Ticket();
         ticket.setTicketId(UUID.randomUUID());

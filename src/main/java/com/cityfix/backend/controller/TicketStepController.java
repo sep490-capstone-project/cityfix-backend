@@ -30,7 +30,7 @@ public class TicketStepController {
 
     @PatchMapping("/{stepId}/status")
     @PreAuthorize("hasRole('STAFF')")
-    @Operation(summary = "Cập nhật trạng thái bước xử lý (Ticket Step)", description = "Chỉ cho phép STAFF được phân công trực tiếp (assignee) chuyển trạng thái theo luồng ASSIGNED -> IN_PROGRESS -> RESOLVED (bắt buộc đã nộp bằng chứng khi chuyển sang RESOLVED). Không cho phép chuyển sang COMPLETED/CANCELLED.")
+    @Operation(summary = "Cập nhật trạng thái bước xử lý (Ticket Step)", description = "Chỉ cho phép STAFF được phân công trực tiếp (assignee) chuyển trạng thái theo luồng ASSIGNED -> IN_PROGRESS -> RESOLVED. Khi chuyển sang RESOLVED bắt buộc hoàn thành 100% checklist; nếu bước có isPDF = true bắt buộc nộp PDF nghiệm thu, nếu isImage = true bắt buộc nộp bằng chứng xử lý (ResolutionEvidence), nếu cả hai đều false có thể chuyển sang RESOLVED ngay sau khi hoàn thành checklist. Không cho phép chuyển sang COMPLETED/CANCELLED.")
     public ResponseEntity<BaseResponse<TicketStepResponse>> updateTicketStepStatus(
             @PathVariable UUID stepId,
             @RequestParam("status") AssignmentStatus status) {

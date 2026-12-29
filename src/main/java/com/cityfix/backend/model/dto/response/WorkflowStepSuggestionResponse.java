@@ -1,6 +1,7 @@
 package com.cityfix.backend.model.dto.response;
 
 import com.cityfix.backend.model.enums.ManagementLevel;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -34,6 +35,10 @@ public class WorkflowStepSuggestionResponse {
         private ManagementLevel defaultLevel;
         private UUID requiredSpecialtyId;
         private String requiredSpecialtyName;
+        @JsonProperty("isPDF")
+        private Boolean isPDF;
+        @JsonProperty("isImage")
+        private Boolean isImage;
         private boolean potentialDuplicate;
         private List<SubStepResponse> subSteps;
     }

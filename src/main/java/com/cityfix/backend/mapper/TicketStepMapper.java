@@ -31,6 +31,8 @@ public interface TicketStepMapper {
     @Mapping(target = "createdByManagerId", ignore = true)
     @Mapping(target = "createdByManagerName", ignore = true)
     @Mapping(target = "isAdditionalStep", ignore = true)
+    @Mapping(target = "isPDF", expression = "java(Boolean.TRUE.equals(ticketStep.getIsPDF()))")
+    @Mapping(target = "isImage", expression = "java(Boolean.TRUE.equals(ticketStep.getIsImage()))")
     @Mapping(target = "stepNumber", source = "stepNumber")
     @Mapping(target = "dependsOnStepIds", source = "dependsOn")
     @Mapping(target = "subSteps", source = "subSteps")
@@ -164,6 +166,8 @@ public interface TicketStepMapper {
     @Mapping(target = "deadline", ignore = true)
     @Mapping(target = "notes", ignore = true)
     @Mapping(target = "isDeleted", ignore = true)
+    @Mapping(target = "isPDF", expression = "java(step != null && Boolean.TRUE.equals(step.getIsPDF()))")
+    @Mapping(target = "isImage", expression = "java(step != null && Boolean.TRUE.equals(step.getIsImage()))")
     @Mapping(target = "createdAt", ignore = true)
     @Mapping(target = "updatedAt", ignore = true)
     TicketStep toTicketStep(
@@ -189,6 +193,8 @@ public interface TicketStepMapper {
     @Mapping(target = "deadline", source = "deadline")
     @Mapping(target = "notes", source = "notes")
     @Mapping(target = "isDeleted", ignore = true)
+    @Mapping(target = "isPDF", expression = "java(step != null && Boolean.TRUE.equals(step.getIsPDF()))")
+    @Mapping(target = "isImage", expression = "java(step != null && Boolean.TRUE.equals(step.getIsImage()))")
     @Mapping(target = "createdAt", ignore = true)
     @Mapping(target = "updatedAt", ignore = true)
     TicketStep toTicketStepWithTimeline(

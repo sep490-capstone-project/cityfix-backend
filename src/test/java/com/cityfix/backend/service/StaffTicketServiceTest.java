@@ -183,7 +183,9 @@ public class StaffTicketServiceTest {
         setupActiveAssignment();
 
         ticket.setStatus(TicketStatus.IN_PROGRESS);
-        UUID stepId = ticket.getSteps().get(0).getId();
+        TicketStep activeStep = ticket.getSteps().get(0);
+        activeStep.setIsPDF(true);
+        UUID stepId = activeStep.getId();
         when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
         when(stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
                 eq(stepId), anyCollection())).thenReturn(false);
@@ -194,6 +196,28 @@ public class StaffTicketServiceTest {
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.STEP_ACCEPTANCE_PDF_REQUIRED);
+    }
+
+    @Test
+    @DisplayName("updateTicketStatus_directComplete_whenIsImageTrueAndMissingEvidence_throwsEvidenceRequired")
+    void updateTicketStatus_directComplete_whenIsImageTrueAndMissingEvidence_throwsEvidenceRequired() {
+        setupSecurityContext();
+        setupActiveAssignment();
+
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
+        TicketStep activeStep = ticket.getSteps().get(0);
+        activeStep.setIsPDF(false);
+        activeStep.setIsImage(true);
+        UUID stepId = activeStep.getId();
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        when(resolutionEvidenceRepository.existsByTicketStep_Id(stepId)).thenReturn(false);
+
+        UpdateStaffTicketStatusRequest request = new UpdateStaffTicketStatusRequest();
+
+        assertThatThrownBy(() -> staffTicketService.updateTicketStatus(ticketId, TicketStatus.COMPLETED, request))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.EVIDENCE_REQUIRED);
     }
 
     @Test
@@ -305,6 +329,7 @@ public class StaffTicketServiceTest {
         TicketStep step1 = new TicketStep();
         step1.setId(UUID.randomUUID());
         step1.setStatus(AssignmentStatus.IN_PROGRESS);
+        step1.setIsPDF(true);
         step1.setAssignee(staffUser);
         step1.setTicket(ticket);
 
@@ -361,6 +386,7 @@ public class StaffTicketServiceTest {
         TicketStep step2 = new TicketStep();
         step2.setId(UUID.randomUUID());
         step2.setStatus(AssignmentStatus.IN_PROGRESS);
+        step2.setIsPDF(true);
         step2.setAssignee(staffUser);
         step2.setTicket(ticket);
 
@@ -406,6 +432,7 @@ public class StaffTicketServiceTest {
         TicketStep step2 = new TicketStep();
         step2.setId(UUID.randomUUID());
         step2.setStatus(AssignmentStatus.IN_PROGRESS);
+        step2.setIsPDF(true);
         step2.setAssignee(staffUser);
         step2.setTicket(ticket);
 
@@ -422,6 +449,72 @@ public class StaffTicketServiceTest {
                 .isInstanceOf(AppException.class)
                 .extracting(e -> ((AppException) e).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_STATUS_TRANSITION);
+    }
+
+    @Test
+    @DisplayName("resolveStep_whenBothFlagsFalse_resolvesImmediatelyWithoutPdfOrEvidence")
+    void resolveStep_whenBothFlagsFalse_resolvesImmediatelyWithoutPdfOrEvidence() {
+        setupSecurityContext();
+
+        TicketStep step1 = new TicketStep();
+        step1.setId(UUID.randomUUID());
+        step1.setStatus(AssignmentStatus.IN_PROGRESS);
+        step1.setIsPDF(false);
+        step1.setIsImage(false);
+        step1.setAssignee(staffUser);
+        step1.setTicket(ticket);
+
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
+        ticket.setSteps(new ArrayList<>(List.of(step1)));
+
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        when(ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(step1.getId())).thenReturn(false);
+        doAnswer(inv -> {
+            ticket.setStatus(TicketStatus.RESOLVED);
+            return null;
+        }).when(ticketWorkflowEngine).handleStepCompletion(step1.getId());
+        when(ticketMapper.toTicketResponse(any())).thenAnswer(inv ->
+                TicketResponse.builder().status(ticket.getStatus()).build()
+        );
+
+        UpdateStaffTicketStatusRequest request = new UpdateStaffTicketStatusRequest();
+        request.setStepId(step1.getId());
+
+        TicketResponse response = staffTicketService.updateTicketStatus(ticketId, TicketStatus.RESOLVED, request);
+
+        assertThat(response.getStatus()).isEqualTo(TicketStatus.RESOLVED);
+        assertThat(step1.getStatus()).isEqualTo(AssignmentStatus.RESOLVED);
+        verify(stepAcceptanceSubmissionRepository, never()).existsByTicketStep_IdAndStatusInAndIsDeletedFalse(any(), anyCollection());
+        verify(resolutionEvidenceRepository, never()).existsByTicketStep_Id(any());
+        verify(ticketWorkflowEngine).handleStepCompletion(step1.getId());
+    }
+
+    @Test
+    @DisplayName("resolveStep_whenIsImageTrueWithoutEvidence_throwsEvidenceRequired")
+    void resolveStep_whenIsImageTrueWithoutEvidence_throwsEvidenceRequired() {
+        setupSecurityContext();
+
+        TicketStep step1 = new TicketStep();
+        step1.setId(UUID.randomUUID());
+        step1.setStatus(AssignmentStatus.IN_PROGRESS);
+        step1.setIsPDF(false);
+        step1.setIsImage(true);
+        step1.setAssignee(staffUser);
+        step1.setTicket(ticket);
+
+        ticket.setStatus(TicketStatus.IN_PROGRESS);
+        ticket.setSteps(new ArrayList<>(List.of(step1)));
+
+        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(ticket));
+        when(resolutionEvidenceRepository.existsByTicketStep_Id(step1.getId())).thenReturn(false);
+
+        UpdateStaffTicketStatusRequest request = new UpdateStaffTicketStatusRequest();
+        request.setStepId(step1.getId());
+
+        assertThatThrownBy(() -> staffTicketService.updateTicketStatus(ticketId, TicketStatus.RESOLVED, request))
+                .isInstanceOf(AppException.class)
+                .extracting(e -> ((AppException) e).getErrorCode())
+                .isEqualTo(ErrorCode.EVIDENCE_REQUIRED);
     }
 
     @Test

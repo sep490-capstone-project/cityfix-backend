@@ -35,4 +35,23 @@ public class Step extends BaseEntity {
 
     @Column(name = "duration")
     private Integer duration;
+
+    @Builder.Default
+    @Column(name = "is_pdf", nullable = false)
+    private Boolean isPDF = false;
+
+    @Builder.Default
+    @Column(name = "is_image", nullable = false)
+    private Boolean isImage = false;
+
+    @PrePersist
+    @PreUpdate
+    protected void ensureRequirementFlagsNotNull() {
+        if (isPDF == null) {
+            isPDF = false;
+        }
+        if (isImage == null) {
+            isImage = false;
+        }
+    }
 }

@@ -1,6 +1,7 @@
 package com.cityfix.backend.model.dto.response;
 
 import com.cityfix.backend.model.enums.AssignmentStatus;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -22,6 +23,10 @@ public class TicketStepResponse {
     private UUID createdByManagerId;
     private String createdByManagerName;
     private boolean isAdditionalStep;
+    @JsonProperty("isPDF")
+    private Boolean isPDF;
+    @JsonProperty("isImage")
+    private Boolean isImage;
     private AssignmentStatus status;
     private Integer stepNumber;
     private java.util.List<UUID> dependsOnStepIds;

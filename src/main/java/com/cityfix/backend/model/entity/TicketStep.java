@@ -86,6 +86,14 @@ public class TicketStep {
     @Column(name = "is_deleted", nullable = false)
     private boolean isDeleted = false;
 
+    @Builder.Default
+    @Column(name = "is_pdf", nullable = false)
+    private Boolean isPDF = false;
+
+    @Builder.Default
+    @Column(name = "is_image", nullable = false)
+    private Boolean isImage = false;
+
     @Column(name = "started_at")
     private LocalDateTime startedAt;
 
@@ -111,10 +119,22 @@ public class TicketStep {
     protected void onCreate() {
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();
+        if (isPDF == null) {
+            isPDF = false;
+        }
+        if (isImage == null) {
+            isImage = false;
+        }
     }
 
     @PreUpdate
     protected void onUpdate() {
         updatedAt = LocalDateTime.now();
+        if (isPDF == null) {
+            isPDF = false;
+        }
+        if (isImage == null) {
+            isImage = false;
+        }
     }
 }

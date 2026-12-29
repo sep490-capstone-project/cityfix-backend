@@ -269,6 +269,8 @@ public class TicketStepServiceImpl implements TicketStepService {
                 .createdByManager(currentUser)
                 .status(AssignmentStatus.ASSIGNED)
                 .stepNumber(nextStepNumber)
+                .isPDF(Boolean.TRUE.equals(masterStep.getIsPDF()))
+                .isImage(Boolean.TRUE.equals(masterStep.getIsImage()))
                 .deadline(effectiveDeadline)
                 .notes(normalizeNote(request.getNotes()))
                 .dependsOn(new java.util.HashSet<>(prerequisiteSteps))
@@ -402,6 +404,8 @@ public class TicketStepServiceImpl implements TicketStepService {
                     .filter(s -> !s.isDeleted())
                     .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
             targetStep.setStep(newMasterStep);
+            targetStep.setIsPDF(Boolean.TRUE.equals(newMasterStep.getIsPDF()));
+            targetStep.setIsImage(Boolean.TRUE.equals(newMasterStep.getIsImage()));
             if (ticketStepSubStepRepository != null) {
                 ticketStepSubStepRepository.deleteByTicketStep_Id(ticketStepId);
                 if (targetStep.getSubSteps() != null && Hibernate.isInitialized(targetStep.getSubSteps())) {
@@ -680,10 +684,16 @@ public class TicketStepServiceImpl implements TicketStepService {
                     && ticketStepSubStepRepository.existsByTicketStep_IdAndIsCompletedFalse(stepId)) {
                 throw new AppException(ErrorCode.SUB_STEPS_INCOMPLETE);
             }
-            if (stepAcceptanceSubmissionRepository != null
+            if (Boolean.TRUE.equals(step.getIsPDF())
+                    && stepAcceptanceSubmissionRepository != null
                     && !stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusInAndIsDeletedFalse(
                             stepId, java.util.List.of(StepAcceptanceStatus.PENDING, StepAcceptanceStatus.APPROVED))) {
                 throw new AppException(ErrorCode.STEP_ACCEPTANCE_PDF_REQUIRED);
+            }
+            if (Boolean.TRUE.equals(step.getIsImage())
+                    && resolutionEvidenceRepository != null
+                    && !resolutionEvidenceRepository.existsByTicketStep_Id(stepId)) {
+                throw new AppException(ErrorCode.EVIDENCE_REQUIRED);
             }
         }
 

@@ -1,5 +1,6 @@
 package com.cityfix.backend.model.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -20,5 +21,9 @@ public class StepResponse {
     private Integer duration;
     private UUID requiredSpecialtyId;
     private String requiredSpecialtyName;
+    @JsonProperty("isPDF")
+    private Boolean isPDF;
+    @JsonProperty("isImage")
+    private Boolean isImage;
     private List<SubStepResponse> subSteps;
 }

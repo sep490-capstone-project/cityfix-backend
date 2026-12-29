@@ -54,6 +54,8 @@ public class StepServiceImpl implements StepService {
         Step step = stepMapper.toEntity(request);
         step.setSubCategory(subCategory);
         step.setRequiredSpecialty(requiredSpecialty);
+        step.setIsPDF(Boolean.TRUE.equals(request.getIsPDF()));
+        step.setIsImage(Boolean.TRUE.equals(request.getIsImage()));
         Step savedStep = stepRepository.save(step);
 
         recalculateSubCategorySla(subCategory);
@@ -94,6 +96,16 @@ public class StepServiceImpl implements StepService {
         step.setStepName(request.getStepName());
         step.setDescription(request.getDescription());
         step.setDuration(request.getDuration());
+        if (request.getIsPDF() != null) {
+            step.setIsPDF(request.getIsPDF());
+        } else if (step.getIsPDF() == null) {
+            step.setIsPDF(false);
+        }
+        if (request.getIsImage() != null) {
+            step.setIsImage(request.getIsImage());
+        } else if (step.getIsImage() == null) {
+            step.setIsImage(false);
+        }
 
         Step savedStep = stepRepository.save(step);
 

@@ -342,6 +342,8 @@ public class WorkflowServiceImpl implements WorkflowService {
                             .defaultLevel(sc != null && sc.getDefaultLevel() != null ? sc.getDefaultLevel() : ManagementLevel.WARD)
                             .requiredSpecialtyId(sp != null ? sp.getSpecialtyId() : null)
                             .requiredSpecialtyName(sp != null ? sp.getName() : null)
+                            .isPDF(Boolean.TRUE.equals(step.getIsPDF()))
+                            .isImage(Boolean.TRUE.equals(step.getIsImage()))
                             .potentialDuplicate(potentialDuplicate)
                             .subSteps(subStepsByStepId.getOrDefault(step.getStepId(), Collections.emptyList()))
                             .build();
@@ -669,6 +671,8 @@ public class WorkflowServiceImpl implements WorkflowService {
                             .subCategoryName(sc != null ? sc.getName() : null)
                             .requiredSpecialtyId(sp != null ? sp.getSpecialtyId() : null)
                             .requiredSpecialtyName(sp != null ? sp.getName() : null)
+                            .isPDF(step != null && Boolean.TRUE.equals(step.getIsPDF()))
+                            .isImage(step != null && Boolean.TRUE.equals(step.getIsImage()))
                             .orderIndex(ws.getOrderIndex())
                             .managementLevel(ws.getManagementLevel() != null ? ws.getManagementLevel() : ManagementLevel.WARD)
                             .dependsOnStepIds(dependsOnStepIds)

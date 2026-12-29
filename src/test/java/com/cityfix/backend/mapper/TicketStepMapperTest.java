@@ -112,4 +112,33 @@ class TicketStepMapperTest {
                 .containsExactly("Đặt rào chắn", "Dọn hiện trường");
         assertThat(response.getSubSteps().get(0).getCompletedByName()).isEqualTo("Đội Xử Lý");
     }
+
+    @Test
+    @DisplayName("toTicketStep_andToTicketStepResponse_inheritAndMapIsPdfAndIsImage")
+    void toTicketStep_andToTicketStepResponse_inheritAndMapIsPdfAndIsImage() {
+        com.cityfix.backend.model.entity.Ticket ticket = com.cityfix.backend.model.entity.Ticket.builder()
+                .ticketId(UUID.randomUUID())
+                .build();
+        Step masterStep = Step.builder()
+                .stepId(UUID.randomUUID())
+                .stepName("Nghiệm thu hiện trường")
+                .isPDF(true)
+                .isImage(true)
+                .build();
+        User assignee = User.builder().userId(UUID.randomUUID()).fullName("Kỹ thuật viên").build();
+
+        TicketStep created = ticketStepMapper.toTicketStep(ticket, masterStep, assignee, AssignmentStatus.ASSIGNED);
+        assertThat(created.getIsPDF()).isTrue();
+        assertThat(created.getIsImage()).isTrue();
+
+        TicketStep withTimeline = ticketStepMapper.toTicketStepWithTimeline(
+                ticket, masterStep, assignee, AssignmentStatus.ASSIGNED, null, null, "Ghi chú"
+        );
+        assertThat(withTimeline.getIsPDF()).isTrue();
+        assertThat(withTimeline.getIsImage()).isTrue();
+
+        TicketStepResponse response = ticketStepMapper.toTicketStepResponse(created);
+        assertThat(response.getIsPDF()).isTrue();
+        assertThat(response.getIsImage()).isTrue();
+    }
 }
