@@ -58,9 +58,14 @@ public class AdminSubStepController {
         return ResponseEntity.ok(BaseResponse.success("Xóa bước con thành công", null));
     }
 
+    @Deprecated(forRemoval = true)
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'STAFF')")
-    @Operation(summary = "Xem chi tiết một sub-step mẫu")
+    @Operation(
+            summary = "Xem chi tiết một sub-step mẫu",
+            description = "DEPRECATED: Lấy theo từng Step qua GET /api/v1/admin/sub-steps/step/{stepId}.",
+            deprecated = true
+    )
     public ResponseEntity<BaseResponse<SubStepResponse>> getSubStepById(@PathVariable UUID id) {
         return ResponseEntity.ok(BaseResponse.success("Lấy thông tin bước con thành công", subStepService.getSubStepById(id)));
     }

@@ -14,6 +14,7 @@ import com.cityfix.backend.model.dto.response.BaseResponse;
 import com.cityfix.backend.model.dto.response.LoginResponse;
 import com.cityfix.backend.model.dto.response.UserRegisterResponse;
 import com.cityfix.backend.service.UserService;
+import io.swagger.v3.oas.annotations.Operation;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -98,7 +99,13 @@ public class AuthController {
                 .body(BaseResponse.success("Đăng nhập thành công", data));
     }
 
+    @Deprecated(forRemoval = true)
     @PostMapping("/login/phone")
+    @Operation(
+            summary = "Đăng nhập bằng số điện thoại",
+            description = "DEPRECATED: Web & Mobile đăng nhập chung qua POST /api/v1/auth/login.",
+            deprecated = true
+    )
     public ResponseEntity<BaseResponse<LoginResponse>> loginByPhone(
             @Valid @RequestBody PhoneLoginRequest request) {
         LoginResponse data = userService.loginByPhone(request);

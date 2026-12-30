@@ -1,7 +1,6 @@
 package com.cityfix.backend.mapper;
 
 import com.cityfix.backend.model.dto.request.UpdateTicketStepDeadlineRequest;
-import com.cityfix.backend.model.dto.request.UpdateTicketStepOrderRequest;
 import com.cityfix.backend.model.dto.response.TicketStepResponse;
 import com.cityfix.backend.model.dto.response.TicketStepSubStepResponse;
 import com.cityfix.backend.model.entity.TicketStep;

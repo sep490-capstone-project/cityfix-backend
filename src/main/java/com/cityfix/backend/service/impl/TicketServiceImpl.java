@@ -1225,39 +1225,6 @@ public class TicketServiceImpl implements TicketService {
     }
 
     @Override
-    @Transactional
-    public TicketStepResponse updateTicketStepOrderIndex(UUID ticketStepId, UpdateTicketStepOrderRequest request) {
-        User currentUser = getCurrentUser();
-        if (!isManager(currentUser)) {
-            throw new AppException(ErrorCode.FORBIDDEN);
-        }
-
-        TicketStep ticketStep = ticketStepRepository.findById(ticketStepId)
-                .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
-
-        managerDepartmentAccessValidator.validateStepAccess(currentUser, ticketStep, false);
-
-        return ticketStepMapper.toTicketStepResponse(ticketStep);
-    }
-
-    @Override
-    @Transactional
-    public List<TicketStepResponse> reorderTicketSteps(UUID ticketId, ReorderTicketStepsRequest request) {
-        User currentUser = getCurrentUser();
-        if (!isManager(currentUser)) {
-            throw new AppException(ErrorCode.FORBIDDEN);
-        }
-
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new AppException(ErrorCode.TICKET_NOT_FOUND));
-
-        managerDepartmentAccessValidator.validateTicketAccess(currentUser, ticket);
-
-        List<TicketStep> steps = ticketStepRepository.findByTicketTicketIdOrderByCreatedAtAsc(ticketId);
-        return ticketStepMapper.toTicketStepResponseList(steps);
-    }
-
-    @Override
     public LocalDateTime calculateTicketDeadline(Ticket ticket) {
         if (ticket == null) return null;
         List<TicketStep> steps = ticket.getSteps();

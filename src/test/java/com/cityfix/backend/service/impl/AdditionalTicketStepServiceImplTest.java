@@ -235,8 +235,8 @@ class AdditionalTicketStepServiceImplTest {
     }
 
     @Test
-    @DisplayName("createAndUpdate_whenDependsOnStepIdsEmptyOrNull_throwsValidationError")
-    void createAndUpdate_whenDependsOnStepIdsEmptyOrNull_throwsValidationError() {
+    @DisplayName("createAdditionalTicketStep_whenDependsOnStepIdsEmptyOrTicketInitiated_throwsError")
+    void createAdditionalTicketStep_whenDependsOnStepIdsEmptyOrTicketInitiated_throwsError() {
         authenticateAs(managerA);
         when(ticketRepository.findById(ticket.getTicketId())).thenReturn(Optional.of(ticket));
         when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
@@ -254,14 +254,16 @@ class AdditionalTicketStepServiceImplTest {
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.VALIDATION_ERROR);
 
-        UpdateTicketStepRequest nullUpdate = UpdateTicketStepRequest.builder()
-                .notes("Chỉ sửa ghi chú nhưng thiếu dependsOnStepIds")
-                .dependsOnStepIds(null)
+        ticket.setStatus(TicketStatus.INITIATED);
+        CreateTicketStepRequest initiatedCreate = CreateTicketStepRequest.builder()
+                .stepId(stepDef1.getStepId())
+                .assigneeId(staff1.getUserId())
+                .dependsOnStepIds(List.of(UUID.randomUUID()))
                 .build();
-        assertThatThrownBy(() -> service.updateAdditionalTicketStep(UUID.randomUUID(), nullUpdate))
+        assertThatThrownBy(() -> service.createAdditionalTicketStep(ticket.getTicketId(), initiatedCreate))
                 .isInstanceOf(AppException.class)
                 .extracting("errorCode")
-                .isEqualTo(ErrorCode.VALIDATION_ERROR);
+                .isEqualTo(ErrorCode.INVALID_STATUS_TRANSITION);
     }
 
     @Test
@@ -369,26 +371,47 @@ class AdditionalTicketStepServiceImplTest {
     }
 
     @Test
-    @DisplayName("updateAndDelete_blocksAdminFlowOtherManagerAndCompletedStatus")
-    void updateAndDelete_blocksAdminFlowOtherManagerAndCompletedStatus() {
+    @DisplayName("updateAndDelete_allowsAdminFlowAndOtherManagerSteps_blocksUnauthorizedLockedAndLastStep")
+    void updateAndDelete_allowsAdminFlowAndOtherManagerSteps_blocksUnauthorizedLockedAndLastStep() {
         authenticateAs(managerA);
         when(ticketRepository.lockTicketRowById(ticket.getTicketId())).thenReturn(Optional.of(ticket.getTicketId()));
         when(ticketRepository.findById(ticket.getTicketId())).thenReturn(Optional.of(ticket));
 
-        TicketStep adminStep = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(null).status(AssignmentStatus.ASSIGNED).build();
-        when(ticketStepRepository.findById(adminStep.getId())).thenReturn(Optional.of(adminStep));
-        assertThatThrownBy(() -> service.updateAdditionalTicketStep(adminStep.getId(), UpdateTicketStepRequest.builder().dependsOnStepIds(List.of(UUID.randomUUID())).notes("x").build()))
-                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.TICKET_STEP_IMMUTABLE_ADMIN_FLOW);
-        assertThatThrownBy(() -> service.deleteTicketStep(adminStep.getId()))
-                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.TICKET_STEP_IMMUTABLE_ADMIN_FLOW);
+        // 1. Sửa Anchor Step gốc của Admin (createdByManager = null, dependsOnStepIds = []) -> thành công
+        TicketStep adminAnchorStep = TicketStep.builder()
+                .id(UUID.randomUUID()).ticket(ticket).step(stepDef1)
+                .assignee(staff1).createdByManager(null)
+                .status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>()).build();
+        TicketStep otherManagerStep = TicketStep.builder()
+                .id(UUID.randomUUID()).ticket(ticket).step(stepDef2)
+                .assignee(staff2).createdByManager(managerB)
+                .status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>(Set.of(adminAnchorStep))).build();
 
-        TicketStep otherManagerStep = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(managerB).status(AssignmentStatus.ASSIGNED).build();
+        when(ticketStepRepository.findById(adminAnchorStep.getId())).thenReturn(Optional.of(adminAnchorStep));
+        when(ticketStepRepository.findByTicketTicketId(ticket.getTicketId())).thenReturn(List.of(adminAnchorStep, otherManagerStep));
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketStepMapper.toTicketStepResponse(any())).thenReturn(TicketStepResponse.builder().id(adminAnchorStep.getId()).build());
+
+        TicketStepResponse anchorRes = service.updateAdditionalTicketStep(
+                adminAnchorStep.getId(),
+                UpdateTicketStepRequest.builder().dependsOnStepIds(Collections.emptyList()).notes("Cập nhật bước mở đầu").build()
+        );
+        assertThat(anchorRes.getId()).isEqualTo(adminAnchorStep.getId());
+        assertThat(adminAnchorStep.getNotes()).isEqualTo("Cập nhật bước mở đầu");
+        verify(managerDepartmentAccessValidator).validateTicketAccess(managerA, ticket);
+
+        // 2. Xóa bước của Manager khác (khi còn > 1 bước active) -> thành công
         when(ticketStepRepository.findById(otherManagerStep.getId())).thenReturn(Optional.of(otherManagerStep));
-        assertThatThrownBy(() -> service.updateAdditionalTicketStep(otherManagerStep.getId(), UpdateTicketStepRequest.builder().dependsOnStepIds(List.of(UUID.randomUUID())).notes("x").build()))
-                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.TICKET_STEP_NOT_OWNER);
-        assertThatThrownBy(() -> service.deleteTicketStep(otherManagerStep.getId()))
-                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.TICKET_STEP_NOT_OWNER);
+        when(ticketHistoryMapper.toTicketHistory(any(), any(), any(), any(), any(), any())).thenReturn(new TicketHistory());
+        service.deleteTicketStep(otherManagerStep.getId());
+        verify(ticketStepRepository).delete(otherManagerStep);
 
+        // 3. Chặn xóa bước active duy nhất còn lại của ticket
+        when(ticketStepRepository.findByTicketTicketId(ticket.getTicketId())).thenReturn(List.of(adminAnchorStep));
+        assertThatThrownBy(() -> service.deleteTicketStep(adminAnchorStep.getId()))
+                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.VALIDATION_ERROR);
+
+        // 4. Chặn khi bước đã RESOLVED hoặc đã có PDF APPROVED
         TicketStep resolvedStep = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(managerA).status(AssignmentStatus.RESOLVED).build();
         when(ticketStepRepository.findById(resolvedStep.getId())).thenReturn(Optional.of(resolvedStep));
         assertThatThrownBy(() -> service.deleteTicketStep(resolvedStep.getId()))
@@ -400,6 +423,15 @@ class AdditionalTicketStepServiceImplTest {
                 approvedSubmissionStep.getId(), StepAcceptanceStatus.APPROVED)).thenReturn(true);
         assertThatThrownBy(() -> service.deleteTicketStep(approvedSubmissionStep.getId()))
                 .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.TICKET_STEP_STATUS_LOCKED);
+
+        // 5. Chặn 403 FORBIDDEN với Manager không có quyền truy cập ticket
+        doThrow(new AppException(ErrorCode.FORBIDDEN))
+                .when(managerDepartmentAccessValidator).validateTicketAccess(managerA, ticket);
+        assertThatThrownBy(() -> service.updateAdditionalTicketStep(
+                adminAnchorStep.getId(), UpdateTicketStepRequest.builder().notes("unauthorized").build()))
+                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.FORBIDDEN);
+        assertThatThrownBy(() -> service.deleteTicketStep(adminAnchorStep.getId()))
+                .isInstanceOf(AppException.class).extracting("errorCode").isEqualTo(ErrorCode.FORBIDDEN);
     }
 
     @Test

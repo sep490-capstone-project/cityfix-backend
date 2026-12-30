@@ -28,9 +28,14 @@ public class TicketStepController {
 
     private final TicketStepService ticketStepService;
 
+    @Deprecated(forRemoval = true)
     @PatchMapping("/{stepId}/status")
     @PreAuthorize("hasRole('STAFF')")
-    @Operation(summary = "Cập nhật trạng thái bước xử lý (Ticket Step)", description = "Chỉ cho phép STAFF được phân công trực tiếp (assignee) chuyển trạng thái theo luồng ASSIGNED -> IN_PROGRESS -> RESOLVED. Khi chuyển sang RESOLVED bắt buộc hoàn thành 100% checklist; nếu bước có isPDF = true bắt buộc nộp PDF nghiệm thu, nếu isImage = true bắt buộc nộp bằng chứng xử lý (ResolutionEvidence), nếu cả hai đều false có thể chuyển sang RESOLVED ngay sau khi hoàn thành checklist. Không cho phép chuyển sang COMPLETED/CANCELLED.")
+    @Operation(
+            summary = "Cập nhật trạng thái bước xử lý (Ticket Step)",
+            description = "DEPRECATED: Staff cập nhật trạng thái bước qua PUT /api/v1/staff/tickets/{id}/status (kèm stepId). Chỉ cho phép STAFF được phân công trực tiếp (assignee) chuyển trạng thái theo luồng ASSIGNED -> IN_PROGRESS -> RESOLVED.",
+            deprecated = true
+    )
     public ResponseEntity<BaseResponse<TicketStepResponse>> updateTicketStepStatus(
             @PathVariable UUID stepId,
             @RequestParam("status") AssignmentStatus status) {
@@ -49,8 +54,8 @@ public class TicketStepController {
     @PutMapping("/{ticketStepId}")
     @PreAuthorize("hasRole('MANAGER')")
     @Operation(
-            summary = "Cập nhật bước xử lý bổ sung (Additional Ticket Step)",
-            description = "Chỉ cho phép đúng Manager đã tạo bước bổ sung cập nhật khi bước chưa đạt RESOLVED/COMPLETED/CANCELLED. Chặn sửa bước gốc từ workflow của Admin."
+            summary = "Cập nhật bước xử lý trong flow (Ticket Step)",
+            description = "Cho phép Manager có quyền quản lý sự cố cập nhật mọi bước xử lý trong flow (bao gồm cả bước gốc từ workflow của Admin và bước bổ sung) khi bước chưa đạt RESOLVED/COMPLETED/CANCELLED và chưa có tài liệu nghiệm thu APPROVED."
     )
     public ResponseEntity<BaseResponse<TicketStepResponse>> updateAdditionalTicketStep(
             @PathVariable UUID ticketStepId,
@@ -61,7 +66,7 @@ public class TicketStepController {
 
     @DeleteMapping("/{id}")
     @PreAuthorize("hasRole('MANAGER')")
-    @Operation(summary = "Xóa mềm bước xử lý (Soft delete)", description = "Chỉ cho phép vai trò MANAGER. Chặn STAFF, ADMIN và các vai trò khác.")
+    @Operation(summary = "Xóa mềm bước xử lý (Soft delete)", description = "Cho phép Manager có quyền quản lý sự cố xóa bước xử lý chưa đạt RESOLVED/COMPLETED/CANCELLED (tự nối bắc cầu DAG, chặn xóa bước active cuối cùng còn lại của sự cố).")
     public ResponseEntity<BaseResponse<Void>> deleteTicketStep(@PathVariable UUID id) {
         ticketStepService.deleteTicketStep(id);
         return ResponseEntity.ok(BaseResponse.success("Xóa bước xử lý thành công", null));
@@ -78,11 +83,13 @@ public class TicketStepController {
         return ResponseEntity.ok(BaseResponse.success("Nộp bằng chứng xử lý cho bước thành công", response));
     }
 
+    @Deprecated(forRemoval = true)
     @GetMapping("/{stepId}/sub-steps")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'STAFF')")
     @Operation(
             summary = "Lấy danh sách checklist (sub-steps) của một bước xử lý",
-            description = "Trả về danh sách các mục checklist đã sao chép vào bước xử lý, sắp xếp theo orderIndex tăng dần."
+            description = "DEPRECATED: FE nhận sẵn subSteps batch-load trong GET /api/v1/ticket-steps/ticket/{ticketId} và GET /api/v1/admin/tickets/{id}.",
+            deprecated = true
     )
     public ResponseEntity<BaseResponse<List<TicketStepSubStepResponse>>> getSubStepsByTicketStepId(
             @PathVariable UUID stepId) {

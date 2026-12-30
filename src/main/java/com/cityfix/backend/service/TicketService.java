@@ -33,8 +33,6 @@ public interface TicketService {
 
     com.cityfix.backend.model.dto.response.TicketStepResponse updateTicketStepDeadline(UUID ticketStepId, com.cityfix.backend.model.dto.request.UpdateTicketStepDeadlineRequest request);
     List<com.cityfix.backend.model.dto.response.TicketStepResponse> updateTicketStepDeadlines(UUID ticketId, com.cityfix.backend.model.dto.request.UpdateTicketStepDeadlinesRequest request);
-    com.cityfix.backend.model.dto.response.TicketStepResponse updateTicketStepOrderIndex(UUID ticketStepId, com.cityfix.backend.model.dto.request.UpdateTicketStepOrderRequest request);
-    List<com.cityfix.backend.model.dto.response.TicketStepResponse> reorderTicketSteps(UUID ticketId, com.cityfix.backend.model.dto.request.ReorderTicketStepsRequest request);
 
     java.time.LocalDateTime calculateTicketDeadline(com.cityfix.backend.model.entity.Ticket ticket);
 }

@@ -162,7 +162,7 @@ public class TicketStepServiceImpl implements TicketStepService {
             entityManager.refresh(ticket);
         }
 
-        validateTicketMutableForAdditionalSteps(ticket, true);
+        validateTicketMutableForAdditionalSteps(ticket, false, true);
 
         Step masterStep = stepRepository.findById(request.getStepId())
                 .filter(s -> !s.isDeleted())
@@ -348,12 +348,6 @@ public class TicketStepServiceImpl implements TicketStepService {
         if (request == null) {
             throw new AppException(ErrorCode.VALIDATION_ERROR, "Dữ liệu cập nhật không được để trống");
         }
-        if (sanitizeUuidList(request.getDependsOnStepIds()).isEmpty()) {
-            throw new AppException(
-                    ErrorCode.VALIDATION_ERROR,
-                    "Bước bổ sung bắt buộc phải có ít nhất 1 bước tiền đề (dependsOnStepIds)"
-            );
-        }
 
         TicketStep initialStep = ticketStepRepository.findById(ticketStepId)
                 .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
@@ -384,9 +378,9 @@ public class TicketStepServiceImpl implements TicketStepService {
             throw new AppException(ErrorCode.STEP_NOT_FOUND);
         }
 
-        validateAdditionalStepOwnerAndMutable(targetStep, currentUser);
         managerDepartmentAccessValidator.validateTicketAccess(currentUser, ticket);
-        validateTicketMutableForAdditionalSteps(ticket, false);
+        validateTicketMutableForAdditionalSteps(ticket, true, false);
+        validateTicketStepMutable(targetStep);
 
         LocalDateTime now = LocalDateTime.now();
         boolean shouldRecloneSubSteps = false;
@@ -821,11 +815,13 @@ public class TicketStepServiceImpl implements TicketStepService {
             }
         }
 
-        validateAdditionalStepOwnerAndMutable(step, currentUser);
-        managerDepartmentAccessValidator.validateStepAccess(currentUser, step, false);
         if (ticket != null) {
-            validateTicketMutableForAdditionalSteps(ticket, false);
+            managerDepartmentAccessValidator.validateTicketAccess(currentUser, ticket);
+            validateTicketMutableForAdditionalSteps(ticket, true, false);
+        } else {
+            managerDepartmentAccessValidator.validateStepAccess(currentUser, step, false);
         }
+        validateTicketStepMutable(step);
 
         LocalDateTime now = LocalDateTime.now();
         List<TicketStep> bridgedChildren = new ArrayList<>();
@@ -833,6 +829,12 @@ public class TicketStepServiceImpl implements TicketStepService {
 
         if (ticket != null && ticket.getTicketId() != null) {
             List<TicketStep> allActiveSteps = fetchActiveNonCancelledSteps(ticket.getTicketId());
+            if (allActiveSteps.size() <= 1) {
+                throw new AppException(
+                        ErrorCode.VALIDATION_ERROR,
+                        "Không thể xóa bước xử lý cuối cùng còn lại của sự cố"
+                );
+            }
             java.util.Set<UUID> activeIdSet = allActiveSteps.stream()
                     .map(TicketStep::getId)
                     .collect(java.util.stream.Collectors.toSet());
@@ -1218,14 +1220,7 @@ public class TicketStepServiceImpl implements TicketStepService {
         return expectedRole.equalsIgnoreCase(normalized) || ("ROLE_" + expectedRole).equalsIgnoreCase(normalized);
     }
 
-    private void validateAdditionalStepOwnerAndMutable(TicketStep step, User manager) {
-        if (step.getCreatedByManager() == null) {
-            throw new AppException(ErrorCode.TICKET_STEP_IMMUTABLE_ADMIN_FLOW);
-        }
-        if (manager == null || manager.getUserId() == null
-                || !java.util.Objects.equals(step.getCreatedByManager().getUserId(), manager.getUserId())) {
-            throw new AppException(ErrorCode.TICKET_STEP_NOT_OWNER);
-        }
+    private void validateTicketStepMutable(TicketStep step) {
         if (step.getStatus() == AssignmentStatus.RESOLVED
                 || step.getStatus() == AssignmentStatus.COMPLETED
                 || step.getStatus() == AssignmentStatus.CANCELLED) {
@@ -1238,9 +1233,13 @@ public class TicketStepServiceImpl implements TicketStepService {
         }
     }
 
-    private void validateTicketMutableForAdditionalSteps(Ticket ticket, boolean allowResolvedWithoutOpenReport) {
+    private void validateTicketMutableForAdditionalSteps(
+            Ticket ticket,
+            boolean allowInitiated,
+            boolean allowResolvedWithoutOpenReport
+    ) {
         TicketStatus status = ticket.getStatus();
-        if (status == TicketStatus.INITIATED
+        if ((!allowInitiated && status == TicketStatus.INITIATED)
                 || status == TicketStatus.COMPLETED
                 || status == TicketStatus.REJECTED
                 || status == TicketStatus.CANCELLED) {

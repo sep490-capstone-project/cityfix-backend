@@ -46,9 +46,14 @@ public class AdminSubCategoryController {
         return ResponseEntity.ok(BaseResponse.success("Deleted successfully", null));
     }
 
+    @Deprecated(forRemoval = true)
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
-    @Operation(summary = "Get a SubCategory by ID")
+    @Operation(
+            summary = "Get a SubCategory by ID",
+            description = "DEPRECATED: Lấy đủ thông tin từ danh sách GET /api/v1/admin/sub-categories.",
+            deprecated = true
+    )
     public ResponseEntity<BaseResponse<SubCategoryResponse>> getSubCategory(@PathVariable UUID id) {
         return ResponseEntity.ok(BaseResponse.success("Success", subCategoryService.getSubCategory(id)));
     }
@@ -60,9 +65,14 @@ public class AdminSubCategoryController {
         return ResponseEntity.ok(BaseResponse.success("Success", subCategoryService.getAllSubCategories()));
     }
 
+    @Deprecated(forRemoval = true)
     @GetMapping("/category/{categoryId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER')")
-    @Operation(summary = "Get SubCategories by Category ID")
+    @Operation(
+            summary = "Get SubCategories by Category ID",
+            description = "DEPRECATED: FE lọc theo categoryId ngay từ danh sách GET /api/v1/admin/sub-categories.",
+            deprecated = true
+    )
     public ResponseEntity<BaseResponse<List<SubCategoryResponse>>> getSubCategoriesByCategory(@PathVariable UUID categoryId) {
         return ResponseEntity.ok(BaseResponse.success("Success", subCategoryService.getSubCategoriesByCategoryId(categoryId)));
     }

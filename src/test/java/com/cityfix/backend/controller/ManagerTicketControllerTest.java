@@ -179,51 +179,6 @@ class ManagerTicketControllerTest {
     }
 
     @Test
-    @DisplayName("updateTicketStepOrderIndex_validRequest_returnsUpdatedStep")
-    void updateTicketStepOrderIndex_validRequest_returnsUpdatedStep() {
-        UUID stepId = UUID.randomUUID();
-        UpdateTicketStepOrderRequest request = UpdateTicketStepOrderRequest.builder()
-                .orderIndex(3)
-                .build();
-
-        TicketStepResponse mockResponse = TicketStepResponse.builder()
-                .id(stepId)
-                .build();
-
-        when(managerTicketService.updateTicketStepOrderIndex(eq(stepId), any(UpdateTicketStepOrderRequest.class)))
-                .thenReturn(mockResponse);
-
-        ResponseEntity<BaseResponse<TicketStepResponse>> response = managerTicketController.updateTicketStepOrderIndex(stepId, request);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().getData().getId()).isEqualTo(stepId);
-    }
-
-    @Test
-    @DisplayName("reorderTicketSteps_validRequest_returnsUpdatedSteps")
-    void reorderTicketSteps_validRequest_returnsUpdatedSteps() {
-        UUID ticketId = UUID.randomUUID();
-        UUID stepId1 = UUID.randomUUID();
-        UUID stepId2 = UUID.randomUUID();
-        ReorderTicketStepsRequest request = ReorderTicketStepsRequest.builder()
-                .stepOrders(List.of(new StepOrderItem(stepId1, 1), new StepOrderItem(stepId2, 0)))
-                .build();
-
-        TicketStepResponse mock1 = TicketStepResponse.builder().id(stepId1).build();
-        TicketStepResponse mock2 = TicketStepResponse.builder().id(stepId2).build();
-
-        when(managerTicketService.reorderTicketSteps(eq(ticketId), any(ReorderTicketStepsRequest.class)))
-                .thenReturn(List.of(mock2, mock1));
-
-        ResponseEntity<BaseResponse<List<TicketStepResponse>>> response = managerTicketController.reorderTicketSteps(ticketId, request);
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        assertThat(response.getBody()).isNotNull();
-        assertThat(response.getBody().getData()).hasSize(2);
-    }
-
-    @Test
     @DisplayName("getDepartmentTickets_returnsPageOfTickets")
     void getDepartmentTickets_returnsPageOfTickets() {
         TicketResponse mockResponse = TicketResponse.builder().id(UUID.randomUUID()).description("Test").build();
