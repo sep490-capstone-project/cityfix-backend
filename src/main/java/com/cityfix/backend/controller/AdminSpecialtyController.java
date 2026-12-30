@@ -48,9 +48,14 @@ public class AdminSpecialtyController {
         return ResponseEntity.ok(BaseResponse.success("Xóa chuyên môn thành công", null));
     }
 
+    @Deprecated(forRemoval = true)
     @GetMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'MANAGER', 'STAFF')")
-    @Operation(summary = "Lấy chi tiết chuyên môn theo ID")
+    @Operation(
+            summary = "Lấy chi tiết chuyên môn theo ID",
+            description = "DEPRECATED: Lấy đủ thông tin từ danh sách GET /api/v1/admin/specialties.",
+            deprecated = true
+    )
     public ResponseEntity<BaseResponse<SpecialtyResponse>> getSpecialtyById(@PathVariable UUID id) {
         return ResponseEntity.ok(BaseResponse.success("Lấy thông tin chuyên môn thành công", specialtyService.getSpecialtyById(id)));
     }

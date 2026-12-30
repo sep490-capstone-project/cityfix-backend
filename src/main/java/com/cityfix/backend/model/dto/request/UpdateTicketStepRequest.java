@@ -1,6 +1,5 @@
 package com.cityfix.backend.model.dto.request;
 
-import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -20,7 +19,6 @@ public class UpdateTicketStepRequest {
 
     private UUID assigneeId;
 
-    @NotEmpty(message = "dependsOnStepIds không được để trống — bước bổ sung bắt buộc phải phụ thuộc vào ít nhất 1 bước trong quy trình")
     private List<UUID> dependsOnStepIds;
 
     private List<UUID> dependentStepIds;

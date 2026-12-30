@@ -1334,12 +1334,20 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
             throw new AppException(ErrorCode.STEP_NOT_FOUND);
         }
 
-        if (targetStep.getCreatedByManager() == null) {
-            throw new AppException(ErrorCode.TICKET_STEP_IMMUTABLE_ADMIN_FLOW);
+        Ticket ticket = targetStep.getTicket();
+        if (ticket == null) {
+            throw new AppException(ErrorCode.TICKET_NOT_FOUND);
         }
-        if (currentUser.getUserId() == null
-                || !Objects.equals(targetStep.getCreatedByManager().getUserId(), currentUser.getUserId())) {
-            throw new AppException(ErrorCode.TICKET_STEP_NOT_OWNER);
+
+        managerDepartmentAccessValidator.validateTicketAccess(currentUser, ticket);
+
+        if (ticket.getStatus() == TicketStatus.COMPLETED
+                || ticket.getStatus() == TicketStatus.REJECTED
+                || ticket.getStatus() == TicketStatus.CANCELLED) {
+            throw new AppException(
+                    ErrorCode.INVALID_STATUS_TRANSITION,
+                    "Không thể cập nhật phụ thuộc bước xử lý khi sự cố đang ở trạng thái " + ticket.getStatus()
+            );
         }
         if (targetStep.getStatus() == AssignmentStatus.RESOLVED
                 || targetStep.getStatus() == AssignmentStatus.COMPLETED
@@ -1350,23 +1358,6 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
                 && stepAcceptanceSubmissionRepository.existsByTicketStep_IdAndStatusAndIsDeletedFalse(
                         ticketStepId, com.cityfix.backend.model.enums.StepAcceptanceStatus.APPROVED)) {
             throw new AppException(ErrorCode.TICKET_STEP_STATUS_LOCKED, "Bước xử lý đã có tài liệu nghiệm thu được phê duyệt (APPROVED)");
-        }
-
-        Ticket ticket = targetStep.getTicket();
-        if (ticket == null) {
-            throw new AppException(ErrorCode.TICKET_NOT_FOUND);
-        }
-
-        managerDepartmentAccessValidator.validateStepAccess(currentUser, targetStep, false);
-
-        if (ticket.getStatus() == TicketStatus.INITIATED
-                || ticket.getStatus() == TicketStatus.COMPLETED
-                || ticket.getStatus() == TicketStatus.REJECTED
-                || ticket.getStatus() == TicketStatus.CANCELLED) {
-            throw new AppException(
-                    ErrorCode.INVALID_STATUS_TRANSITION,
-                    "Không thể cập nhật phụ thuộc bước xử lý khi sự cố đang ở trạng thái " + ticket.getStatus()
-            );
         }
 
         List<TicketStep> allSteps = ticketStepRepository.findByTicketTicketId(ticket.getTicketId())
@@ -1474,41 +1465,6 @@ public class ManagerTicketServiceImpl implements ManagerTicketService {
 
         targetStep = ticketStepRepository.save(targetStep);
         return ticketStepMapper.toTicketStepResponse(targetStep);
-    }
-
-    @Override
-    @Transactional
-    @Deprecated(since = "v2.0", forRemoval = false)
-    public TicketStepResponse updateTicketStepOrderIndex(UUID ticketStepId, UpdateTicketStepOrderRequest request) {
-        User currentUser = getCurrentUser();
-        if (!isManager(currentUser)) {
-            throw new AppException(ErrorCode.FORBIDDEN);
-        }
-
-        TicketStep ticketStep = ticketStepRepository.findById(ticketStepId)
-                .orElseThrow(() -> new AppException(ErrorCode.STEP_NOT_FOUND));
-
-        managerDepartmentAccessValidator.validateStepAccess(currentUser, ticketStep, false);
-
-        return ticketStepMapper.toTicketStepResponse(ticketStep);
-    }
-
-    @Override
-    @Transactional
-    @Deprecated(since = "v2.0", forRemoval = false)
-    public List<TicketStepResponse> reorderTicketSteps(UUID ticketId, ReorderTicketStepsRequest request) {
-        User currentUser = getCurrentUser();
-        if (!isManager(currentUser)) {
-            throw new AppException(ErrorCode.FORBIDDEN);
-        }
-
-        Ticket ticket = ticketRepository.findById(ticketId)
-                .orElseThrow(() -> new AppException(ErrorCode.TICKET_NOT_FOUND));
-
-        managerDepartmentAccessValidator.validateTicketAccess(currentUser, ticket);
-
-        List<TicketStep> steps = ticketStepRepository.findByTicketTicketIdOrderByCreatedAtAsc(ticketId);
-        return ticketStepMapper.toTicketStepResponseList(steps);
     }
 
     @Override

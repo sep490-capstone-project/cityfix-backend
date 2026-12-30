@@ -112,11 +112,13 @@ public class TicketController {
         return ResponseEntity.ok(BaseResponse.success("Upvoted successfully", null));
     }
 
+    @Deprecated(forRemoval = true)
     @GetMapping("/{id}/upvotes")
     @PreAuthorize("isAuthenticated()")
     @Operation(
             summary = "Lấy danh sách người upvote và số lượng upvote của vé theo ticketId",
-            description = "Trả về tổng số lượt upvote và danh sách người dùng đã upvote vé theo ticketId, sắp xếp từ mới nhất đến cũ nhất."
+            description = "DEPRECATED: Mobile dùng POST /api/v1/tickets/{id}/upvote, GET /api/v1/tickets/my-upvoted, GET /api/v1/tickets/top-upvoted và đọc upvoteCount trên ticket.",
+            deprecated = true
     )
     public ResponseEntity<BaseResponse<TicketUpvotesResponse>> getTicketUpvotes(
             @PathVariable UUID id) {
