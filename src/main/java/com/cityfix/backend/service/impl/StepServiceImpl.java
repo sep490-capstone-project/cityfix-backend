@@ -51,11 +51,15 @@ public class StepServiceImpl implements StepService {
 
         Specialty requiredSpecialty = resolveRequiredSpecialty(request.getRequiredSpecialtyId());
 
+        boolean effectiveIsPDF = Boolean.TRUE.equals(request.getIsPDF());
+        boolean effectiveIsImage = Boolean.TRUE.equals(request.getIsImage());
+        validateEvidenceRequirements(effectiveIsPDF, effectiveIsImage);
+
         Step step = stepMapper.toEntity(request);
         step.setSubCategory(subCategory);
         step.setRequiredSpecialty(requiredSpecialty);
-        step.setIsPDF(Boolean.TRUE.equals(request.getIsPDF()));
-        step.setIsImage(Boolean.TRUE.equals(request.getIsImage()));
+        step.setIsPDF(effectiveIsPDF);
+        step.setIsImage(effectiveIsImage);
         Step savedStep = stepRepository.save(step);
 
         recalculateSubCategorySla(subCategory);
@@ -91,21 +95,21 @@ public class StepServiceImpl implements StepService {
 
         Specialty requiredSpecialty = resolveRequiredSpecialty(request.getRequiredSpecialtyId());
 
+        boolean effectiveIsPDF = request.getIsPDF() != null
+                ? request.getIsPDF()
+                : Boolean.TRUE.equals(step.getIsPDF());
+        boolean effectiveIsImage = request.getIsImage() != null
+                ? request.getIsImage()
+                : Boolean.TRUE.equals(step.getIsImage());
+        validateEvidenceRequirements(effectiveIsPDF, effectiveIsImage);
+
         step.setSubCategory(subCategory);
         step.setRequiredSpecialty(requiredSpecialty);
         step.setStepName(request.getStepName());
         step.setDescription(request.getDescription());
         step.setDuration(request.getDuration());
-        if (request.getIsPDF() != null) {
-            step.setIsPDF(request.getIsPDF());
-        } else if (step.getIsPDF() == null) {
-            step.setIsPDF(false);
-        }
-        if (request.getIsImage() != null) {
-            step.setIsImage(request.getIsImage());
-        } else if (step.getIsImage() == null) {
-            step.setIsImage(false);
-        }
+        step.setIsPDF(effectiveIsPDF);
+        step.setIsImage(effectiveIsImage);
 
         Step savedStep = stepRepository.save(step);
 
@@ -120,6 +124,15 @@ public class StepServiceImpl implements StepService {
             enrichSubSteps(List.of(response));
         }
         return response;
+    }
+
+    private void validateEvidenceRequirements(boolean isPDF, boolean isImage) {
+        if (!isPDF && !isImage) {
+            throw new AppException(
+                    ErrorCode.VALIDATION_ERROR,
+                    "Mỗi bước xử lý phải yêu cầu ít nhất một loại minh chứng: hình ảnh (isImage) hoặc tài liệu PDF (isPDF)"
+            );
+        }
     }
 
     private Specialty resolveRequiredSpecialty(UUID specialtyId) {

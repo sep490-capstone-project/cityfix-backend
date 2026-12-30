@@ -33,9 +33,14 @@ public class StaffTicketController {
         return ResponseEntity.ok(BaseResponse.success("Lấy danh sách vé phân công thành công.", response));
     }
 
+    @Deprecated(forRemoval = true)
     @PutMapping("/{id}/assign")
     @PreAuthorize("hasAnyRole('STAFF', 'ADMIN')")
-    @Operation(summary = "Tiếp nhận & Phân công vé", description = "Cán bộ xác nhận vé đúng chuyên môn và phân công cho nhân viên cụ thể.")
+    @Operation(
+            summary = "Tiếp nhận & Phân công vé",
+            description = "DEPRECATED: Phân công do Manager thực hiện qua review/dispatch (PUT /api/v1/manager/tickets/{id}/review).",
+            deprecated = true
+    )
     public ResponseEntity<BaseResponse<TicketResponse>> assignTicket(
             @PathVariable java.util.UUID id,
             @jakarta.validation.Valid @RequestBody com.cityfix.backend.model.dto.request.AssignTicketRequest request) {

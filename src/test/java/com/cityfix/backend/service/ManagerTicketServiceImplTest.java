@@ -1560,18 +1560,24 @@ class ManagerTicketServiceImplTest {
     }
 
     @Test
-    @DisplayName("updateTicketStepDependencies_adminFlowStep_throwsImmutableAdminFlow")
-    void updateTicketStepDependencies_adminFlowStep_throwsImmutableAdminFlow() {
+    @DisplayName("updateTicketStepDependencies_adminFlowStep_updatesSuccessfully")
+    void updateTicketStepDependencies_adminFlowStep_updatesSuccessfully() {
         mockCurrentUser(managerUser);
-        TicketStep adminStep = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(null).status(AssignmentStatus.ASSIGNED).build();
+        TicketStep ts1 = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(null).status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>()).build();
+        TicketStep adminStep = TicketStep.builder().id(UUID.randomUUID()).ticket(ticket).createdByManager(null).status(AssignmentStatus.ASSIGNED).dependsOn(new HashSet<>()).build();
         when(ticketStepRepository.findById(adminStep.getId())).thenReturn(Optional.of(adminStep));
+        when(ticketStepRepository.findByTicketTicketId(ticket.getTicketId())).thenReturn(List.of(ts1, adminStep));
+        when(ticketStepRepository.save(any(TicketStep.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(ticketStepMapper.toTicketStepResponse(any(TicketStep.class)))
+                .thenReturn(TicketStepResponse.builder().id(adminStep.getId()).dependsOnStepIds(List.of(ts1.getId())).build());
 
-        UpdateTicketStepDependenciesRequest request = new UpdateTicketStepDependenciesRequest(List.of());
+        UpdateTicketStepDependenciesRequest request = new UpdateTicketStepDependenciesRequest(List.of(ts1.getId()));
 
-        assertThatThrownBy(() -> managerTicketService.updateTicketStepDependencies(adminStep.getId(), request))
-                .isInstanceOf(AppException.class)
-                .extracting(e -> ((AppException) e).getErrorCode())
-                .isEqualTo(ErrorCode.TICKET_STEP_IMMUTABLE_ADMIN_FLOW);
+        TicketStepResponse response = managerTicketService.updateTicketStepDependencies(adminStep.getId(), request);
+
+        assertThat(response.getDependsOnStepIds()).containsExactly(ts1.getId());
+        verify(managerDepartmentAccessValidator).validateTicketAccess(managerUser, ticket);
+        verify(ticketStepRepository).save(adminStep);
     }
 
     @Test
@@ -2366,7 +2372,7 @@ class ManagerTicketServiceImplTest {
         TicketStep step = TicketStep.builder().id(stepId).ticket(ticket).createdByManager(managerUser).status(AssignmentStatus.ASSIGNED).isDeleted(false).build();
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
         doThrow(new AppException(ErrorCode.FORBIDDEN))
-                .when(managerDepartmentAccessValidator).validateStepAccess(managerUser, step, false);
+                .when(managerDepartmentAccessValidator).validateTicketAccess(managerUser, ticket);
 
         UpdateTicketStepDependenciesRequest request = UpdateTicketStepDependenciesRequest.builder()
                 .dependsOnStepIds(List.of())

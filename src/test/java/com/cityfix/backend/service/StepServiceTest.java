@@ -71,6 +71,7 @@ class StepServiceTest {
         request.setStepName("Khảo sát");
         request.setDescription("Khảo sát chi tiết");
         request.setDuration(24);
+        request.setIsImage(true);
 
         subCategory = SubCategory.builder()
                 .subCategoryId(subCategoryId)
@@ -83,6 +84,7 @@ class StepServiceTest {
                 .stepName("Khảo sát")
                 .description("Khảo sát chi tiết")
                 .duration(24)
+                .isImage(true)
                 .build();
 
         response = StepResponse.builder()
@@ -401,7 +403,24 @@ class StepServiceTest {
     }
 
     @Test
-    void createStep_DefaultsIsPdfAndIsImageToFalse_AndAllowsEnablingBoth() {
+    void createStep_WhenBothIsPdfAndIsImageAreFalseOrNull_ThrowsValidationError() {
+        when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCategoryId)).thenReturn(Optional.of(subCategory));
+
+        request.setIsPDF(null);
+        request.setIsImage(null);
+        AppException nullEx = assertThrows(AppException.class, () -> stepService.createStep(request));
+        assertEquals(ErrorCode.VALIDATION_ERROR, nullEx.getErrorCode());
+
+        request.setIsPDF(false);
+        request.setIsImage(false);
+        AppException falseEx = assertThrows(AppException.class, () -> stepService.createStep(request));
+        assertEquals(ErrorCode.VALIDATION_ERROR, falseEx.getErrorCode());
+
+        verify(stepRepository, never()).save(any());
+    }
+
+    @Test
+    void createStep_AllowsPdfOnlyImageOnlyAndBothEnabled() {
         when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCategoryId)).thenReturn(Optional.of(subCategory));
         when(stepMapper.toEntity(any(StepRequest.class))).thenAnswer(inv -> new Step());
         when(stepRepository.save(any(Step.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -415,30 +434,45 @@ class StepServiceTest {
                     .build();
         });
 
-        // Omitted flags default to false
-        request.setIsPDF(null);
-        request.setIsImage(null);
-        StepResponse defaultResp = stepService.createStep(request);
-        assertEquals(Boolean.FALSE, defaultResp.getIsPDF());
-        assertEquals(Boolean.FALSE, defaultResp.getIsImage());
+        request.setIsPDF(true);
+        request.setIsImage(false);
+        StepResponse pdfOnly = stepService.createStep(request);
+        assertEquals(Boolean.TRUE, pdfOnly.getIsPDF());
+        assertEquals(Boolean.FALSE, pdfOnly.getIsImage());
 
-        // Explicitly enabled flags
+        request.setIsPDF(false);
+        request.setIsImage(true);
+        StepResponse imageOnly = stepService.createStep(request);
+        assertEquals(Boolean.FALSE, imageOnly.getIsPDF());
+        assertEquals(Boolean.TRUE, imageOnly.getIsImage());
+
         request.setIsPDF(true);
         request.setIsImage(true);
-        StepResponse enabledResp = stepService.createStep(request);
-        assertEquals(Boolean.TRUE, enabledResp.getIsPDF());
-        assertEquals(Boolean.TRUE, enabledResp.getIsImage());
+        StepResponse bothEnabled = stepService.createStep(request);
+        assertEquals(Boolean.TRUE, bothEnabled.getIsPDF());
+        assertEquals(Boolean.TRUE, bothEnabled.getIsImage());
     }
 
     @Test
-    void updateStep_TogglesIsPdfAndIsImageFlags() {
+    void updateStep_ValidatesAndTogglesIsPdfAndIsImageFlags() {
         step.setIsPDF(false);
         step.setIsImage(false);
-        request.setIsPDF(true);
-        request.setIsImage(true);
 
         when(stepRepository.findByStepIdAndIsDeletedFalse(stepId)).thenReturn(Optional.of(step));
         when(subCategoryRepository.findBySubCategoryIdAndIsDeletedFalse(subCategoryId)).thenReturn(Optional.of(subCategory));
+
+        // Cả 2 giá trị hiệu lực đều false -> bị chặn
+        request.setIsPDF(false);
+        request.setIsImage(false);
+        AppException bothFalseEx = assertThrows(AppException.class, () -> stepService.updateStep(stepId, request));
+        assertEquals(ErrorCode.VALIDATION_ERROR, bothFalseEx.getErrorCode());
+
+        request.setIsPDF(null);
+        request.setIsImage(null);
+        AppException bothNullOnLegacyFalseEx = assertThrows(AppException.class, () -> stepService.updateStep(stepId, request));
+        assertEquals(ErrorCode.VALIDATION_ERROR, bothNullOnLegacyFalseEx.getErrorCode());
+        verify(stepRepository, never()).save(any());
+
         when(stepRepository.save(any(Step.class))).thenAnswer(inv -> inv.getArgument(0));
         when(stepRepository.findBySubCategory_SubCategoryIdAndIsDeletedFalse(subCategoryId)).thenReturn(java.util.List.of(step));
         when(stepMapper.toResponse(step)).thenAnswer(inv -> StepResponse.builder()
@@ -447,14 +481,22 @@ class StepServiceTest {
                 .isImage(step.getIsImage())
                 .build());
 
-        StepResponse enabled = stepService.updateStep(stepId, request);
-        assertEquals(Boolean.TRUE, enabled.getIsPDF());
-        assertEquals(Boolean.TRUE, enabled.getIsImage());
+        request.setIsPDF(true);
+        request.setIsImage(false);
+        StepResponse pdfOnly = stepService.updateStep(stepId, request);
+        assertEquals(Boolean.TRUE, pdfOnly.getIsPDF());
+        assertEquals(Boolean.FALSE, pdfOnly.getIsImage());
 
         request.setIsPDF(false);
-        request.setIsImage(false);
-        StepResponse disabled = stepService.updateStep(stepId, request);
-        assertEquals(Boolean.FALSE, disabled.getIsPDF());
-        assertEquals(Boolean.FALSE, disabled.getIsImage());
+        request.setIsImage(true);
+        StepResponse imageOnly = stepService.updateStep(stepId, request);
+        assertEquals(Boolean.FALSE, imageOnly.getIsPDF());
+        assertEquals(Boolean.TRUE, imageOnly.getIsImage());
+
+        request.setIsPDF(true);
+        request.setIsImage(true);
+        StepResponse bothEnabled = stepService.updateStep(stepId, request);
+        assertEquals(Boolean.TRUE, bothEnabled.getIsPDF());
+        assertEquals(Boolean.TRUE, bothEnabled.getIsImage());
     }
 }

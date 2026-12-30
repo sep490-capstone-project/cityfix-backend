@@ -57,9 +57,14 @@ public class RoutingRuleController {
         return ResponseEntity.ok(BaseResponse.success("Lấy thông tin quy tắc định tuyến thành công", response));
     }
 
+    @Deprecated(forRemoval = true)
     @GetMapping("/department/{departmentId}")
     @PreAuthorize("hasAnyRole('ADMIN', 'STAFF', 'MANAGER')")
-    @Operation(summary = "Danh sách quy tắc định tuyến theo cơ quan phụ trách", description = "Lấy danh sách quy tắc định tuyến gán cho cơ quan cụ thể")
+    @Operation(
+            summary = "Danh sách quy tắc định tuyến theo cơ quan phụ trách",
+            description = "DEPRECATED: Admin lấy & lọc trực tiếp từ GET /api/v1/routing-rules.",
+            deprecated = true
+    )
     public ResponseEntity<BaseResponse<List<RoutingRuleResponse>>> getRoutingRulesByDepartment(
             @PathVariable UUID departmentId) {
         List<RoutingRuleResponse> response = routingRuleService.getRoutingRulesByDepartment(departmentId);

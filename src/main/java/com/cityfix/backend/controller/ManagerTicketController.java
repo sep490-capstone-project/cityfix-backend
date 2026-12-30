@@ -167,31 +167,14 @@ public class ManagerTicketController {
         return ResponseEntity.ok(BaseResponse.success("Cập nhật bước phụ thuộc thành công", response));
     }
 
-    @Deprecated(since = "v2.0", forRemoval = false)
-    @PutMapping("/steps/{stepId}/order-index")
-    @PreAuthorize("hasRole('MANAGER')")
-    @Operation(summary = "Cập nhật thứ tự thực hiện (order_index) cho bước xử lý", description = "Manager cập nhật order_index cho một bước trong bảng ticket_step")
-    public ResponseEntity<BaseResponse<TicketStepResponse>> updateTicketStepOrderIndex(
-            @PathVariable UUID stepId,
-            @Valid @RequestBody UpdateTicketStepOrderRequest request) {
-        TicketStepResponse response = managerTicketService.updateTicketStepOrderIndex(stepId, request);
-        return ResponseEntity.ok(BaseResponse.success("Cập nhật thứ tự bước xử lý thành công", response));
-    }
-
-    @Deprecated(since = "v2.0", forRemoval = false)
-    @PutMapping("/{ticketId}/steps/reorder")
-    @PreAuthorize("hasRole('MANAGER')")
-    @Operation(summary = "Sắp xếp lại thứ tự các bước xử lý của vé", description = "Manager thay đổi toàn bộ thứ tự thực hiện order_index của các bước trong bảng ticket_step")
-    public ResponseEntity<BaseResponse<List<TicketStepResponse>>> reorderTicketSteps(
-            @PathVariable UUID ticketId,
-            @Valid @RequestBody ReorderTicketStepsRequest request) {
-        List<TicketStepResponse> response = managerTicketService.reorderTicketSteps(ticketId, request);
-        return ResponseEntity.ok(BaseResponse.success("Sắp xếp lại thứ tự các bước thành công", response));
-    }
-
+    @Deprecated(forRemoval = true)
     @GetMapping("/{ticketId}/ratings/frustration-analysis")
     @PreAuthorize("hasRole('MANAGER')")
-    @Operation(summary = "Phân tích hệ số bức xúc có trọng số của vé", description = "Chỉ Manager mới có quyền xem chi tiết điểm phạt bức xúc, số lượng người theo dõi, ngưỡng kích hoạt và trạng thái cảnh báo khủng hoảng.")
+    @Operation(
+            summary = "Phân tích hệ số bức xúc có trọng số của vé",
+            description = "DEPRECATED: Không dùng màn hình phân tích hệ số bức xúc. Chỉ Manager mới có quyền xem chi tiết điểm phạt bức xúc, số lượng người theo dõi, ngưỡng kích hoạt và trạng thái cảnh báo khủng hoảng.",
+            deprecated = true
+    )
     public ResponseEntity<BaseResponse<RatingFrustrationAnalysisResponse>> getFrustrationAnalysis(
             @PathVariable UUID ticketId) {
         RatingFrustrationAnalysisResponse response = ratingFrustrationAnalysisService.analyzeFrustration(ticketId);

@@ -526,20 +526,27 @@ class TicketStepServiceImplTest {
     @DisplayName("deleteTicketStep_whenCurrentUserIsManager_success")
     void deleteTicketStep_whenCurrentUserIsManager_success() {
         mockCurrentUser(managerUser);
-        step.setCreatedByManager(managerUser);
+        Ticket managedTicket = Ticket.builder()
+                .ticketId(UUID.randomUUID())
+                .status(com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS)
+                .build();
+        step.setTicket(managedTicket);
+        step.setCreatedByManager(null); // Cho phép xóa cả bước gốc của Admin thuộc ticket quản lý
         step.setStatus(AssignmentStatus.ASSIGNED);
-        if (step.getTicket() != null) {
-            step.getTicket().setStatus(com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS);
-            UUID tid = step.getTicket().getTicketId();
-            when(ticketRepository.lockTicketRowById(tid)).thenReturn(Optional.of(tid));
-            when(ticketRepository.findById(tid)).thenReturn(Optional.of(step.getTicket()));
-            when(ticketStepRepository.findByTicketTicketId(tid)).thenReturn(List.of(step));
-        }
+        TicketStep otherActiveStep = TicketStep.builder()
+                .id(UUID.randomUUID())
+                .ticket(managedTicket)
+                .status(AssignmentStatus.ASSIGNED)
+                .dependsOn(new java.util.HashSet<>())
+                .build();
+        when(ticketRepository.lockTicketRowById(managedTicket.getTicketId())).thenReturn(Optional.of(managedTicket.getTicketId()));
+        when(ticketRepository.findById(managedTicket.getTicketId())).thenReturn(Optional.of(managedTicket));
+        when(ticketStepRepository.findByTicketTicketId(managedTicket.getTicketId())).thenReturn(List.of(step, otherActiveStep));
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
 
         ticketStepService.deleteTicketStep(stepId);
 
-        verify(managerDepartmentAccessValidator).validateStepAccess(managerUser, step, false);
+        verify(managerDepartmentAccessValidator).validateTicketAccess(managerUser, managedTicket);
         verify(ticketStepRepository).delete(step);
     }
 
@@ -547,16 +554,18 @@ class TicketStepServiceImplTest {
     @DisplayName("deleteTicketStep_whenTicketOutsideManagerDepartment_throwsForbidden")
     void deleteTicketStep_whenTicketOutsideManagerDepartment_throwsForbidden() {
         mockCurrentUser(managerUser);
+        Ticket managedTicket = Ticket.builder()
+                .ticketId(UUID.randomUUID())
+                .status(com.cityfix.backend.model.enums.TicketStatus.IN_PROGRESS)
+                .build();
+        step.setTicket(managedTicket);
         step.setCreatedByManager(managerUser);
         step.setStatus(AssignmentStatus.ASSIGNED);
-        if (step.getTicket() != null) {
-            UUID tid = step.getTicket().getTicketId();
-            when(ticketRepository.lockTicketRowById(tid)).thenReturn(Optional.of(tid));
-            when(ticketRepository.findById(tid)).thenReturn(Optional.of(step.getTicket()));
-        }
+        when(ticketRepository.lockTicketRowById(managedTicket.getTicketId())).thenReturn(Optional.of(managedTicket.getTicketId()));
+        when(ticketRepository.findById(managedTicket.getTicketId())).thenReturn(Optional.of(managedTicket));
         when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
         doThrow(new AppException(ErrorCode.FORBIDDEN))
-                .when(managerDepartmentAccessValidator).validateStepAccess(managerUser, step, false);
+                .when(managerDepartmentAccessValidator).validateTicketAccess(managerUser, managedTicket);
 
         assertThatThrownBy(() -> ticketStepService.deleteTicketStep(stepId))
                 .isInstanceOf(AppException.class)

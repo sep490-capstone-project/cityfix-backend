@@ -74,9 +74,14 @@ public class DepartmentController {
         return ResponseEntity.ok(BaseResponse.success("Vô hiệu hóa cơ quan phụ trách thành công", null));
     }
 
+    @Deprecated(forRemoval = true)
     @PostMapping("/{id}/users")
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Gán nhân sự vào phòng ban", description = "Dành cho Admin gán danh sách cán bộ / quản lý vào phòng ban")
+    @Operation(
+            summary = "Gán nhân sự vào phòng ban",
+            description = "DEPRECATED: Admin gán phòng ban qua POST / PUT /api/v1/admin/users (departmentIds).",
+            deprecated = true
+    )
     public ResponseEntity<BaseResponse<List<DepartmentUserResponse>>> assignUsersToDepartment(
             @PathVariable UUID id,
             @Valid @RequestBody AssignDepartmentUsersRequest request) {
@@ -84,9 +89,14 @@ public class DepartmentController {
         return ResponseEntity.ok(BaseResponse.success("Gán nhân sự vào cơ quan phụ trách thành công", response));
     }
 
+    @Deprecated(forRemoval = true)
     @DeleteMapping("/{id}/users/{userId}")
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary = "Xóa nhân sự khỏi phòng ban", description = "Dành cho Admin gỡ bỏ cán bộ / quản lý khỏi phòng ban")
+    @Operation(
+            summary = "Xóa nhân sự khỏi phòng ban",
+            description = "DEPRECATED: Admin gỡ phòng ban qua PUT /api/v1/admin/users/{id}.",
+            deprecated = true
+    )
     public ResponseEntity<BaseResponse<Void>> removeUserFromDepartment(
             @PathVariable UUID id,
             @PathVariable UUID userId) {

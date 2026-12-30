@@ -1584,28 +1584,6 @@ class TicketServiceTest {
     }
 
     @Test
-    @DisplayName("updateTicketStepOrderIndex_manager_success")
-    void updateTicketStepOrderIndex_manager_success() {
-        mockUser.setRole(new Role(UUID.randomUUID(), "MANAGER"));
-        UUID stepId = UUID.randomUUID();
-        TicketStep step = TicketStep.builder().id(stepId).build();
-
-        when(ticketStepRepository.findById(stepId)).thenReturn(Optional.of(step));
-        when(ticketStepMapper.toTicketStepResponse(any(TicketStep.class))).thenReturn(
-                com.cityfix.backend.model.dto.response.TicketStepResponse.builder().id(stepId).build()
-        );
-
-        com.cityfix.backend.model.dto.request.UpdateTicketStepOrderRequest request =
-                new com.cityfix.backend.model.dto.request.UpdateTicketStepOrderRequest(3);
-
-        com.cityfix.backend.model.dto.response.TicketStepResponse res =
-                ticketService.updateTicketStepOrderIndex(stepId, request);
-
-        assertThat(res).isNotNull();
-        assertThat(res.getId()).isEqualTo(stepId);
-    }
-
-    @Test
     @DisplayName("updateTicketStepDeadline_pastDeadline_throwsInvalidRequest")
     void updateTicketStepDeadline_pastDeadline_throwsInvalidRequest() {
         mockUser.setRole(new Role(UUID.randomUUID(), "MANAGER"));
@@ -1650,35 +1628,6 @@ class TicketServiceTest {
 
         assertThat(res).hasSize(2);
         verify(ticketStepRepository).saveAll(anyList());
-    }
-
-    @Test
-    @DisplayName("reorderTicketSteps_manager_success")
-    void reorderTicketSteps_manager_success() {
-        mockUser.setRole(new Role(UUID.randomUUID(), "MANAGER"));
-        UUID ticketId = UUID.randomUUID();
-        UUID stepId1 = UUID.randomUUID();
-        UUID stepId2 = UUID.randomUUID();
-        TicketStep step1 = TicketStep.builder().id(stepId1).build();
-        TicketStep step2 = TicketStep.builder().id(stepId2).build();
-
-        when(ticketRepository.findById(ticketId)).thenReturn(Optional.of(mockTicket));
-        when(ticketStepRepository.findByTicketTicketIdOrderByCreatedAtAsc(ticketId)).thenReturn(List.of(step1, step2));
-        when(ticketStepMapper.toTicketStepResponseList(anyList())).thenReturn(List.of(
-                com.cityfix.backend.model.dto.response.TicketStepResponse.builder().id(stepId1).build(),
-                com.cityfix.backend.model.dto.response.TicketStepResponse.builder().id(stepId2).build()
-        ));
-
-        com.cityfix.backend.model.dto.request.ReorderTicketStepsRequest request =
-                new com.cityfix.backend.model.dto.request.ReorderTicketStepsRequest(List.of(
-                        new com.cityfix.backend.model.dto.request.StepOrderItem(stepId1, 1),
-                        new com.cityfix.backend.model.dto.request.StepOrderItem(stepId2, 0)
-                ));
-
-        List<com.cityfix.backend.model.dto.response.TicketStepResponse> res =
-                ticketService.reorderTicketSteps(ticketId, request);
-
-        assertThat(res).hasSize(2);
     }
 
     // ==========================================
